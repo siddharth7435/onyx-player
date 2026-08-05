@@ -1,0 +1,177 @@
+<p align="center">
+  <img src="resources/icon.png" width="96" alt="ONYX logo" />
+</p>
+
+<h1 align="center">◈ ONYX — Audio Deck ◈</h1>
+
+<p align="center">
+  <b>Your music. Remastered live. Zero accounts. Zero tracking. Runs everywhere.</b>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/license-MIT-00e5ff?style=flat-square" alt="MIT" />
+  <img src="https://img.shields.io/badge/platforms-Web%20·%20Windows%20·%20Android-ff2ed7?style=flat-square" alt="platforms" />
+  <img src="https://img.shields.io/badge/audio-gapless%20·%20lossless%20·%2032--bit%20DSP-ffb454?style=flat-square" alt="audio" />
+  <img src="https://img.shields.io/badge/telemetry-none-brightgreen?style=flat-square" alt="no telemetry" />
+</p>
+
+<p align="center">
+  A free, open-source hi-fi music player with a cyberpunk audiophile soul: stream high-bitrate audio, drop in
+  lossless FLAC/WAV files, let the real-time DSP engine polish everything, and watch a 3D room breathe with the
+  bass — on the web, on Windows, and on Android from one codebase.
+</p>
+
+---
+
+## ✦ Core Features
+
+**🎧 Hi-Fidelity Audio Engine**
+- **Lossless local playback** — FLAC, WAV, MP3, OGG, M4A: fully decoded into memory for *mathematically gapless*, seek-anywhere buffer playback (ALAC support depends on the OS/browser codec)
+- **High-bitrate streaming** — resolves the best available audio-only streams via yt-dlp, with a **network-adaptive** fallback to lighter formats on slow links so playback never stutters
+- **Real-time 32-bit DSP chain** — 7-band parametric EQ, spectral exciter, M/S soundstage widener + generated convolution room pad, tube-style warmth, glue compressor and a soft-clip ceiling
+- **ReplayGain-style normalization** — true full-file loudness analysis on local files; rolling loudness leveling on streams. One volume, every track
+- **Gapless + smart pre-fetch** — dual-deck engine resolves and buffers the *next* track seconds before the current one ends, then swaps with a sample-timed equal-power crossfade
+
+**🔍 Search & Lyrics**
+- **Infinite scroll** — paged yt-dlp slices stream in seamlessly as you approach the bottom
+- **Virtualized lists** — fixed-row virtualization keeps the DOM at ~20 nodes whether you have 14 or 4,000 results loaded
+- **Recent searches** — locally stored, one-tap re-run (no tracking: it never leaves your device)
+- **Tri-script lyrics, zero lag** — original script + instant local **Hinglish transliteration** + cached **English translation**, with synced karaoke lines you can tap to seek (LRCLIB + open MT, all cached offline)
+
+**🌌 Adaptive 3D Visualizer (React Three Fiber)**
+- Simplex-displaced audio orb, vinyl ring platter, particle shell, bloom — the same Vite-powered scene on every platform
+- **Hardware benchmarked** — CPU cores, GPU tier, measured frame rate, battery and reduced-motion probed at startup
+- **Dynamic clarity scaling** — *Ultra / Balanced / Saver / Off* tiers, plus a live FPS watchdog that steps quality **down** mid-session rather than dropping your beat
+
+**📱 Everywhere, beautifully**
+- **Web** — static `dist` bundle, deployable anywhere
+- **Windows** — single portable `.exe` or NSIS installer via Electron
+- **Android** — `.apk` via Capacitor from the same codebase
+- Mobile: collapsible bottom sheet, swipe-to-skip, thumb-first targets, safe-area aware
+
+**🔒 Privacy** — no accounts, no logins, no analytics, no update pings. Lyrics caches and recent searches live in *your* localStorage only.
+
+> **Honesty note:** "AI quality upscaling" is implemented as a transparent high-end **DSP chain** (harmonic excitation, soundstage processing, loudness science) — deterministic, ~2–4% CPU, and no fake ML marketing. Streaming quality tops out at what free endpoints serve (~128–160 kbps Opus/AAC); *true lossless* = your local files, which get the full buffer path.
+
+---
+
+## ✦ Architecture
+
+```
+┌─────────────────────────── onyx-player ───────────────────────────┐
+│  src/               React 18 + Vite + Tailwind + R3F (one codebase) │
+│  ├─ audio/          AudioEngine v2 — dual-deck + buffer transport   │
+│  │  ├─ AudioEngine.js   gapless crossfader, CORS-aware transports   │
+│  │  ├─ normalize.js     ReplayGain (full-file) + rolling loudness   │
+│  │  └─ dsp.js           curves / IR / EQ band definitions           │
+│  ├─ system/benchmark.js      hardware probe → clarity tier          │
+│  ├─ store/          zustand — player, adaptive quality              │
+│  ├─ services/lyrics.js       LRCLIB · romanizer · MT cache          │
+│  ├─ components/     UI — sheets, drawers, VirtualList, lyrics       │
+│  └─ visualizer/     GLSL orb, rings, particles, FPS watchdog        │
+│  electron/          frameless window + yt-dlp IPC (paged search)    │
+│  capacitor.config.json          Android target                      │
+│  .github/workflows/release.yml  builds exe + apk + dist.zip on tag  │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+### Adaptive particle scaling (how clarity auto-tunes)
+
+```js
+// src/system/benchmark.js — tier presets consumed by the R3F scene
+export const TIERS = {
+  high: { particles: 700, orbDetail: 48, dpr: [1, 2],    bloom: true  },
+  mid:  { particles: 260, orbDetail: 24, dpr: [1, 1.5],  bloom: true  },
+  low:  { particles: 80,  orbDetail: 10, dpr: [.7, 1],   bloom: false },
+  off:  { particles: 0,   orbDetail: 0,  dpr: [.7, .75], bloom: false },
+}
+```
+
+```js
+// votes are cast by measured hardware reality, not user-agent sniffing
+votes[gpu.tier] += 2                                   // WebGL renderer string tier
+votes[cores >= 8 ? 'high' : cores >= 4 ? 'mid' : 'low'] += 2
+votes[fps >= 55 ? 'high' : fps >= 40 ? 'mid' : 'low'] += 3  // 1.5 s rAF sampling wins
+if (battery && !battery.charging && battery.level <= .2) tier = 'low'
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) tier = 'off'
+```
+
+```jsx
+// live watchdog inside the scene: sustained <42 fps for 4 s → drop a tier
+if (fps < 42 && ++badStreak >= 4) useQuality.getState().stepDown()
+```
+
+The effective config flows into the canvas:
+
+```jsx
+<AudioOrb detail={cfg.orbDetail} />                    // tessellation scales
+<Particles count={cfg.particles} />                    // particle budget scales
+<Canvas dpr={cfg.dpr}>                                  // pixel ratio scales
+{cfg.bloom && <EffectComposer>…</EffectComposer>}       // post FX toggled
+```
+
+---
+
+## ✦ Install & Run (developers)
+
+**Prerequisites:** [Node.js 20 LTS+](https://nodejs.org). For the Android build also JDK 17 + Android SDK (CI handles it for releases).
+
+```bash
+git clone <your-repo-url> onyx-player
+cd onyx-player
+
+npm install               # install dependencies
+npm run setup:ytdlp       # fetch the yt-dlp engine binary (streaming search)
+
+npm run dev               # DESKTOP dev: Vite + Electron with hot reload
+npm run dev:web           # WEB dev: plain Vite at http://localhost:5173
+```
+
+### Build all three targets
+
+```bash
+# 1. WEB — static bundle + ready-to-deploy zip
+npm run pack:web          # → dist/  +  dist.zip
+
+# 2. WINDOWS — single portable exe (or NSIS installer)
+npm run dist              # → release/ONYX-<ver>-portable.exe
+npm run dist:nsis         # → release/ONYX-Setup-<ver>.exe
+
+# 3. ANDROID — Capacitor APK (first time: npx cap add android)
+npm run apk               # → android/app/build/outputs/apk/release/app-release.apk
+```
+
+Maintenance: if streams ever fail after a YouTube change → `npm run yt:update` (5 seconds, pulls the latest yt-dlp).
+
+---
+
+## ✦ Releases
+
+Every tagged push (`v*.*.*`) triggers the release pipeline and **automatically attaches**:
+
+| Artifact | Platform | What it is |
+|---|---|---|
+| `onyx-setup.exe` | Windows | NSIS one-click installer (Electron + bundled yt-dlp) |
+| `onyx-android.apk` | Android | Debug-signed package (installs directly; add keystore secrets for release signing) |
+| `dist.zip` | Web | Static bundle — unzip onto any static host (GitHub Pages/Netlify/VPS) |
+
+Grab them from **[Releases](../../releases)**. Manual builds work too — see commands above.
+
+📘 **New to GitHub?** Follow the beginner-proof **[PUBLISHING.md](PUBLISHING.md)** — repo setup, one-tag cloud releases, and a free GitHub Pages site in ~20 minutes.
+
+**Platform matrix (honest):** the full DSP chain + visualizer always works on **Windows/Electron** and with **local files everywhere**. In browsers, ONYX searches and streams via keyless public Piped instances (with instance failover); when a CDN refuses CORS access to its audio, the engine detects it and falls back to pristine direct playback (still gapless), re-engaging DSP automatically when the route permits.
+
+---
+
+## ✦ Legal & License
+
+- MIT License — see [`LICENSE`](LICENSE). Your forks and contributions are welcome.
+- yt-dlp is invoked as an external binary; streamed content belongs to its rights holders. Intended for **personal, non-commercial** listening — respect stream-platform Terms of Service and support your favorite artists.
+- No YouTube/Google affiliation, endorsement, or branding usage.
+
+---
+
+<p align="center">
+  Made with 🖤 for the night-drive headphone crowd.<br/>
+  <sub>If ONYX makes your desk setup look cooler, ⭐ the repo — it costs nothing, like everything else here.</sub>
+</p>

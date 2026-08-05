@@ -1,0 +1,567 @@
+/**
+ * AudioEngine v2 — ONYX hi-fi core.
+ *
+ *  ┌─ Deck A (media element) ─┐
+ *  ├─ Deck B (media element) ─┼─ deck gains (equal-power crossfader)
+ *  └─ BufferDeck (local files)┘          │  ← gapless + prefetch live here
+ *                                        ▼
+ *   mixIn → DC blocker → 7-band EQ → M/S widener → tube drive → busPre
+ *     ├─ exciter (8.8kHP → harmonics) ┐
+ *     ├─ convolver (generated IR)     ├→ busPost → glue comp → soft ceiling
+ *     └─ dry                          ┘            → master → LOUDNESS (norm)
+ *                                                    → analyser → speakers
+ *
+ * Three playback transports, picked automatically per source:
+ *   1. DSP   — stream URL passes a CORS probe (Electron: always) → full chain
+ *   2. DIRECT— CORS-blocked stream (plain browser): element plays natively,
+ *               crossfade + gapless still work, visualizer goes ambient
+ *   3. BUFFER— local file: fully decoded = mathematically gapless playback,
+ *               seek anywhere, true full-file ReplayGain analysis
+ */
+import {
+  EQ_BANDS, ENHANCE, ENHANCE_OFF,
+  makeIdentityCurve, makeDistortionCurve, makeExciterCurve,
+  makeSoftCeilingCurve, genImpulseResponse,
+} from './dsp'
+import { computeReplayGainDb, RollingLoudness } from './normalize'
+
+const RAMP = 0.35
+const FADE = 2.2        // crossfade seconds (gapless overlap)
+const NEAR_END = 9      // prefetch trigger: seconds before track end
+const STEPS = 64
+
+const fadeOutCurve = new Float32Array(STEPS).map((_, i) => Math.cos((i / (STEPS - 1)) * Math.PI * 0.5))
+const fadeInCurve = new Float32Array(STEPS).map((_, i) => Math.sin((i / (STEPS - 1)) * Math.PI * 0.5))
+
+export class AudioEngine {
+  constructor() {
+    this.ctx = null
+    this.active = 0
+    this.decks = [null, null]
+    this.buf = null // { buffer, source, gain, offsetAtStart, ctxAtStart, state:'playing'|'paused', fileName }
+    this.playing = false
+    this.transport = null // 'dsp' | 'direct' | 'buffer'
+    this.enhanceOn = true
+    this.normalizeOn = true
+    this.volume = 0.85
+    this.onEnded = null
+    this.onNearEnd = null      // → store primes the next track
+    this.onAutoAdvance = null  // → store swaps to the primed track (sample-timed)
+    this.onProgress = null
+    this.onTransport = null
+    this._bandValues = new Array(EQ_BANDS.length).fill(0)
+    this._level = { bass: 0, mid: 0, treble: 0, rms: 0 }
+    this._corsCache = new Map()
+    this._nearFired = false
+    this._autoFired = false
+    this._primed = null // { url, deck }
+    this._norm = new RollingLoudness()
+    this._normDb = 0
+    this._raf = 0
+    this._lastNormPush = 0
+  }
+
+  get ready() { return !!this.ctx }
+  get el() { const d = this.decks[this.active]; return this.transport === 'buffer' ? null : d?.el || null }
+
+  ensure() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume()
+      return this
+    }
+    const AC = window.AudioContext || window.webkitAudioContext
+    this.ctx = new AC({ latencyHint: 'interactive' })
+    this._buildChain()
+    this._buildDeck(0)
+    this._buildDeck(1)
+    this._loop()
+    return this
+  }
+
+  /* =============================== graph =============================== */
+
+  _buildChain() {
+    const ctx = this.ctx
+
+    this.mixIn = ctx.createGain()
+
+    this.dcBlock = ctx.createBiquadFilter()
+    this.dcBlock.type = 'highpass'; this.dcBlock.frequency.value = 16; this.dcBlock.Q.value = 0.5
+
+    this.bands = EQ_BANDS.map(({ type, freq, q }) => {
+      const f = ctx.createBiquadFilter()
+      f.type = type; f.frequency.value = freq
+      if (f.Q && q) f.Q.value = q
+      return f
+    })
+
+    this.mixIn.connect(this.dcBlock)
+    let prev = this.dcBlock
+    for (const b of this.bands) { prev.connect(b); prev = b }
+    this.toneTap = ctx.createGain()
+    prev.connect(this.toneTap)
+
+    /* M/S widener */
+    this.split = ctx.createChannelSplitter(2)
+    this.merge = ctx.createChannelMerger(2)
+    this._midSum = ctx.createGain()
+    this._sidePos = ctx.createGain()
+    this._sideNeg = ctx.createGain(); this._sideNeg.gain.value = -1
+    this._sideSum = ctx.createGain()
+    this._midTap = ctx.createGain(); this._midTap.gain.value = 0.5
+    this._sideTap = ctx.createGain(); this._sideTap.gain.value = ENHANCE.width * 0.5
+    this._sideInv = ctx.createGain(); this._sideInv.gain.value = -1
+    this.toneTap.connect(this.split)
+    this.split.connect(this._midSum, 0); this.split.connect(this._midSum, 1)
+    this.split.connect(this._sidePos, 0); this.split.connect(this._sideNeg, 1)
+    this._sidePos.connect(this._sideSum); this._sideNeg.connect(this._sideSum)
+    this._midSum.connect(this._midTap)
+    this._sideSum.connect(this._sideTap)
+    this._midTap.connect(this.merge, 0, 0); this._midTap.connect(this.merge, 0, 1)
+    this._sideTap.connect(this.merge, 0, 0)
+    this._sideTap.connect(this._sideInv); this._sideInv.connect(this.merge, 0, 1)
+
+    /* tube drive (subtle warmth in Enhance mode) */
+    this.drive = ctx.createWaveShaper()
+    this.drive.curve = makeDistortionCurve(ENHANCE.drive)
+    this.drive.oversample = '2x'
+    this.merge.connect(this.drive)
+    this.busPre = ctx.createGain()
+    this.drive.connect(this.busPre)
+
+    /* exciter */
+    this.excHP = ctx.createBiquadFilter()
+    this.excHP.type = 'highpass'; this.excHP.frequency.value = 8800
+    this.excShaper = ctx.createWaveShaper(); this.excShaper.curve = makeExciterCurve()
+    this.excGain = ctx.createGain(); this.excGain.gain.value = ENHANCE.exciter
+    this.busPre.connect(this.excHP); this.excHP.connect(this.excShaper); this.excShaper.connect(this.excGain)
+
+    /* soundstage pad */
+    this.convolver = ctx.createConvolver()
+    this.convolver.buffer = genImpulseResponse(ctx, 1.6, 2.4)
+    this.revGain = ctx.createGain(); this.revGain.gain.value = ENHANCE.reverb
+    this.busPre.connect(this.convolver); this.convolver.connect(this.revGain)
+
+    this.busPost = ctx.createGain()
+    this.busPre.connect(this.busPost)
+    this.excGain.connect(this.busPost)
+    this.revGain.connect(this.busPost)
+
+    /* output conditioning */
+    this.comp = ctx.createDynamicsCompressor()
+    this.comp.threshold.value = -16; this.comp.knee.value = 22
+    this.comp.ratio.value = 3; this.comp.attack.value = 0.004; this.comp.release.value = 0.2
+    this.ceiling = ctx.createWaveShaper(); this.ceiling.curve = makeSoftCeilingCurve()
+    this.master = ctx.createGain(); this.master.gain.value = this.volume
+    this.normGain = ctx.createGain() // loudness leveling lives here
+    this.analyser = ctx.createAnalyser()
+    this.analyser.fftSize = 2048
+    this.analyser.smoothingTimeConstant = 0.72
+    this._byteFreq = new Uint8Array(this.analyser.frequencyBinCount)
+    this._byteTime = new Uint8Array(this.analyser.fftSize)
+
+    this.busPost.connect(this.comp)
+    this.comp.connect(this.ceiling)
+    this.ceiling.connect(this.master)
+    this.master.connect(this.normGain)
+    this.normGain.connect(this.analyser)
+    this.analyser.connect(ctx.destination)
+  }
+
+  _buildDeck(i) {
+    const el = new Audio()
+    el.crossOrigin = 'anonymous'
+    el.preload = 'auto'
+    el.volume = 0
+    const gain = this.ctx.createGain()
+    gain.gain.value = 0
+    const deck = { el, gain, srcNode: null, direct: false }
+    el.addEventListener('ended', () => {
+      if (i === this.active && this.transport !== 'buffer' && !this._autoFired) {
+        this.onEnded && this.onEnded()
+      }
+    })
+    this.decks[i] = deck
+  }
+
+  _attachDeck(deck) {
+    if (deck.srcNode) return
+    deck.srcNode = this.ctx.createMediaElementSource(deck.el)
+    deck.srcNode.connect(deck.gain)
+    deck.gain.connect(this.mixIn)
+  }
+
+  /* ============================ transports ============================ */
+
+  async _canUseDsp(url) {
+    if (!url) return false
+    if (this._corsCache.has(url)) return this._corsCache.get(url)
+    let okValue = false
+    try {
+      const ctrl = new AbortController()
+      const t = setTimeout(() => ctrl.abort(), 4000)
+      const res = await fetch(url, { method: 'HEAD', mode: 'cors', signal: ctrl.signal })
+      clearTimeout(t)
+      okValue = !!res && (res.ok || res.type === 'cors' || res.type === 'basic')
+    } catch { okValue = false }
+    this._corsCache.set(url, okValue)
+    return okValue
+  }
+
+  _setTransport(t) {
+    if (this.transport !== t) {
+      this.transport = t
+      this.onTransport && this.onTransport(t)
+    }
+  }
+
+  _resetTrackFlags() {
+    this._nearFired = false
+    this._autoFired = false
+    this._primed = null
+    this._norm.reset()
+    if (this.normalizeOn) this._rampGain(this.normGain.gain, 1, 0.2)
+  }
+
+  _fadeDeck(deck, to, dur = FADE) {
+    const now = this.ctx.currentTime
+    if (deck.direct) {
+      // direct transport: ramp element volume (deck fader × user volume)
+      deck._fadeFrom = deck._fader ?? 0
+      deck._fadeTo = to
+      deck._fadeStart = now
+      deck._fadeDur = dur
+    } else {
+      const curve = to > 0.5 ? fadeInCurve : fadeOutCurve
+      deck.gain.gain.cancelScheduledValues(now)
+      deck.gain.gain.setValueCurveAtTime(curve, now, dur)
+    }
+    deck._fader = to
+  }
+
+  _directVolumeTick() {
+    // apply smooth element-volume ramps for direct decks
+    const now = this.ctx.currentTime
+    for (const deck of this.decks) {
+      if (!deck?.direct || deck._fadeStart == null) continue
+      const k = Math.min(1, (now - deck._fadeStart) / deck._fadeDur)
+      const eased = deck._fadeFrom + (deck._fadeTo - deck._fadeFrom) * k
+      deck.el.volume = Math.min(1, Math.max(0, eased * this.volume))
+      if (k >= 1) deck._fadeStart = null
+    }
+  }
+
+  /** Main stream entry. Starts on the inactive deck when something is playing (= gapless crossfade). */
+  async playStream(url, { fade = FADE } = {}) {
+    this.ensure()
+    this._stopBuffer()
+    const useDsp = await this._canUseDsp(url)
+    this._setTransport(useDsp ? 'dsp' : 'direct')
+
+    const wasPlaying = this.playing
+    const idx = wasPlaying ? 1 - this.active : this.active
+    const nextDeck = this.decks[idx]
+    const prevDeck = this.decks[this.active]
+
+    nextDeck.direct = !useDsp
+    if (useDsp) this._attachDeck(nextDeck)
+    nextDeck.el.preload = 'auto'
+    nextDeck.el.src = url
+    nextDeck.el.currentTime = 0
+    this._resetTrackFlags()
+    this.active = idx
+    await nextDeck.el.play()
+    this.playing = true
+
+    this._fadeDeck(nextDeck, 1, wasPlaying ? fade : 0.6)
+    if (wasPlaying) {
+      const old = prevDeck
+      this._fadeDeck(old, 0, fade)
+      setTimeout(() => { try { old.el.pause(); old.el.removeAttribute('src'); old.el.load() } catch {} }, fade * 1000 + 250)
+    }
+  }
+
+  /** Prime the next stream URL into the inactive deck (adaptive prefetch). */
+  async prime(url) {
+    if (!url || this._primed?.url === url) return
+    const deck = this.decks[1 - this.active]
+    const useDsp = this.transport !== 'direct' && (await this._canUseDsp(url))
+    deck.direct = !useDsp
+    if (useDsp) this._attachDeck(deck)
+    deck.el.preload = 'auto'
+    deck.el.src = url
+    this._primed = { url, deck: 1 - this.active }
+  }
+
+  /** Swap to the primed deck with a sample-accurate crossfade. */
+  async startPrimed() {
+    if (!this._primed) return false
+    const nextIdx = this._primed.deck
+    const nextDeck = this.decks[nextIdx]
+    const prevDeck = this.decks[this.active]
+    try { nextDeck.el.currentTime = 0 } catch {}
+    await nextDeck.el.play()
+    this.active = nextIdx
+    this.playing = true
+    this._fadeDeck(nextDeck, 1, FADE)
+    const old = prevDeck
+    this._fadeDeck(old, 0, FADE)
+    setTimeout(() => { try { old.el.pause() } catch {} }, FADE * 1000 + 250)
+    this._nearFired = false
+    this._autoFired = false
+    this._primed = null
+    this._norm.reset()
+    return true
+  }
+
+  /* ---------------- local files: true lossless buffer playback ---------------- */
+
+  async playFile(file) {
+    this.ensure()
+    this._stopDeckEls()
+    this._setTransport('buffer')
+    this._resetTrackFlags()
+    const arrayBuf = await file.arrayBuffer()
+    const buffer = await this.ctx.decodeAudioData(arrayBuf)
+
+    if (!this.bufGain) {
+      this.bufGain = this.ctx.createGain()
+      this.bufGain.gain.value = 1
+      this.bufGain.connect(this.mixIn)
+    }
+    this.buf = {
+      buffer,
+      source: null,
+      offsetAtStart: 0,
+      ctxAtStart: 0,
+      state: 'stopped',
+      name: file.name,
+    }
+    this._startBufferAt(0)
+    this.playing = true
+
+    // Real full-file ReplayGain, async — never blocks playback.
+    if (this.normalizeOn) {
+      computeReplayGainDb(buffer).then((db) => {
+        if (this.buf?.buffer === buffer) {
+          this._normDb = db
+          this._rampGain(this.normGain.gain, Math.pow(10, db / 20), 1.2)
+        }
+      })
+    }
+  }
+
+  _startBufferAt(offset) {
+    const ctx = this.ctx
+    const b = this.buf
+    if (!b?.buffer) return
+    try { b.source?.stop() } catch {}
+    const src = ctx.createBufferSource()
+    src.buffer = b.buffer
+    src.connect(this.bufGain)
+    src.onended = () => {
+      if (this.buf === b && b.state === 'playing' && this.getPosition().t >= (b.buffer.duration - 0.08)) {
+        this.playing = false
+        this.onEnded && this.onEnded()
+      }
+    }
+    src.start(0, Math.max(0, offset))
+    b.source = src
+    b.offsetAtStart = offset
+    b.ctxAtStart = ctx.currentTime
+    b.state = 'playing'
+  }
+
+  _stopBuffer() {
+    if (this.buf?.source) {
+      try { this.buf.source.stop() } catch {}
+    }
+    this.buf = null
+  }
+
+  _stopDeckEls() {
+    for (const d of this.decks) {
+      if (!d) continue
+      try { d.el.pause(); d.el.removeAttribute('src'); d.el.load() } catch {}
+      this._fadeDeck(d, 0, 0.2)
+    }
+  }
+
+  /* ============================ transport API ============================ */
+
+  async play() {
+    this.ensure()
+    if (this.transport === 'buffer' && this.buf?.buffer) {
+      this._startBufferAt(this.buf.offsetAtStart)
+      this.playing = true
+      return
+    }
+    const d = this.decks[this.active]
+    if (d?.el.src) { await d.el.play(); this.playing = true }
+  }
+
+  pause() {
+    if (this.transport === 'buffer' && this.buf?.state === 'playing') {
+      const t = this.getPosition().t
+      this.buf.offsetAtStart = t
+      this.buf.state = 'paused'
+      try { this.buf.source?.stop() } catch {}
+      this.playing = false
+      return
+    }
+    const d = this.decks[this.active]
+    if (d) { d.el.pause(); this.playing = false }
+  }
+
+  getPosition() {
+    if (this.transport === 'buffer' && this.buf?.buffer) {
+      const b = this.buf
+      const t = b.state === 'playing'
+        ? Math.min(b.buffer.duration, b.offsetAtStart + (this.ctx.currentTime - b.ctxAtStart))
+        : b.offsetAtStart
+      return { t, d: b.buffer.duration }
+    }
+    const el = this.el
+    if (!el) return { t: 0, d: 0 }
+    return { t: el.currentTime || 0, d: Number.isFinite(el.duration) ? el.duration : 0 }
+  }
+
+  seek(t) {
+    if (!Number.isFinite(t)) return
+    if (this.transport === 'buffer' && this.buf?.buffer) {
+      const clamped = Math.min(Math.max(0, t), this.buf.buffer.duration - 0.05)
+      if (this.buf.state === 'playing') this._startBufferAt(clamped)
+      else this.buf.offsetAtStart = clamped
+      return
+    }
+    const el = this.el
+    if (el) { try { el.currentTime = t } catch {} }
+  }
+
+  setVolume(v) {
+    this.volume = Math.min(1, Math.max(0, v))
+    if (this.ctx) this._rampGain(this.master.gain, this.volume, 0.1)
+    // direct transports get their element volumes scaled on next tick
+    if (this.transport === 'direct') {
+      for (const d of this.decks) {
+        if (d?.direct) d.el.volume = Math.min(1, Math.max(0, (d._fader ?? 0) * this.volume))
+      }
+    }
+  }
+
+  /* ========================== tone & loudness ========================== */
+
+  setBand(i, db) {
+    if (!this.bands?.[i]) return
+    this._bandValues[i] = db
+    this._rampGain(this.bands[i].gain, db, 0.08)
+  }
+  getBandValues() { return [...this._bandValues] }
+
+  setEnhance(on) {
+    this.ensure()
+    this.enhanceOn = on
+    const p = on ? ENHANCE : ENHANCE_OFF
+    this._rampGain(this.excGain.gain, p.exciter)
+    this._rampGain(this.revGain.gain, p.reverb)
+    this._rampGain(this._sideTap.gain, p.width * 0.5)
+    this.drive.curve = p.drive > 0.001 ? makeDistortionCurve(p.drive) : makeIdentityCurve()
+  }
+
+  setNormalize(on) {
+    this.normalizeOn = on
+    if (!this.ctx) return
+    if (!on) this._rampGain(this.normGain.gain, 1, 0.6)
+    else this._norm.reset()
+  }
+
+  getNormDb() { return this._normDb }
+
+  _rampGain(param, v, t = RAMP) {
+    if (!this.ctx) return
+    const now = this.ctx.currentTime
+    param.cancelScheduledValues(now)
+    param.setValueAtTime(param.value, now)
+    param.linearRampToValueAtTime(v, now + t)
+  }
+
+  /* ============================ frame loop ============================ */
+
+  _loop() {
+    const tick = () => {
+      this._raf = requestAnimationFrame(tick)
+      if (!this.ctx) return
+
+      // direct-transport volume easing
+      if (this.transport === 'direct') this._directVolumeTick()
+
+      const { t, d } = this.getPosition()
+      this.onProgress && this.onProgress(t, d)
+
+      // prefetch trigger
+      if (!this._nearFired && d > 20 && t > 0 && d - t <= NEAR_END) {
+        this._nearFired = true
+        this.onNearEnd && this.onNearEnd()
+      }
+      // sample-timed auto advance into the primed deck (true gapless handoff)
+      if (!this._autoFired && this._primed && d > 0 && d - t <= FADE) {
+        this._autoFired = true
+        this.onAutoAdvance && this.onAutoAdvance()
+      }
+
+      // rolling loudness for streams
+      if (this.normalizeOn && this.transport !== 'buffer' && this.playing && this.analyser) {
+        const now = performance.now()
+        if (now - this._lastNormPush > 500 && t > 2) {
+          this._lastNormPush = now
+          this.analyser.getByteTimeDomainData(this._byteTime)
+          let sq = 0, n = 0
+          for (let i = 0; i < this._byteTime.length; i += 4) {
+            const v = (this._byteTime[i] - 128) / 128
+            sq += v * v; n++
+          }
+          const db = this._norm.push(Math.sqrt(sq / Math.max(1, n)))
+          if (this._norm.warmed) this._rampGain(this.normGain.gain, Math.pow(10, db / 20), 0.8)
+        }
+      }
+    }
+    tick()
+  }
+
+  /** Visualizer feed. In DIRECT mode (CORS-blocked) produces a gentle ambient drift. */
+  getLevels() {
+    if (!this.analyser || this.transport === 'direct') {
+      const t = performance.now() * 0.001
+      const L = this._level
+      L.bass = 0.12 + 0.06 * Math.sin(t * 0.9) + (this.playing ? 0.05 * Math.sin(t * 3.1) : 0)
+      L.mid = 0.10 + 0.04 * Math.sin(t * 0.6 + 1)
+      L.treble = 0.08 + 0.03 * Math.sin(t * 1.7 + 2)
+      L.rms = 0.1 + 0.04 * Math.sin(t * 1.1)
+      return L
+    }
+    const a = this.analyser
+    a.getByteFrequencyData(this._byteFreq)
+    a.getByteTimeDomainData(this._byteTime)
+    const hz = this.ctx.sampleRate / 2 / a.frequencyBinCount
+    const band = (lo, hi) => {
+      const s = Math.max(1, Math.floor(lo / hz))
+      const e = Math.min(a.frequencyBinCount - 1, Math.ceil(hi / hz))
+      let sum = 0, cnt = 0
+      for (let i = s; i <= e; i++) { sum += this._byteFreq[i]; cnt++ }
+      return cnt ? sum / cnt / 255 : 0
+    }
+    let sq = 0, n = 0
+    for (let i = 0; i < this._byteTime.length; i += 4) {
+      const v = (this._byteTime[i] - 128) / 128
+      sq += v * v; n++
+    }
+    const L = this._level, k = 0.3
+    L.bass += (band(24, 160) - L.bass) * k
+    L.mid += (band(160, 2200) - L.mid) * k
+    L.treble += (band(4200, 13000) - L.treble) * k
+    L.rms += (Math.sqrt(sq / Math.max(1, n)) - L.rms) * k
+    return L
+  }
+
+  dispose() { cancelAnimationFrame(this._raf) }
+}

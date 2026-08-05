@@ -1,0 +1,184 @@
+import { useEffect, useState } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { usePlayer } from '../store/usePlayerStore'
+import { useQuality, } from '../store/useQualityStore'
+import { engine } from '../audio/engineSingleton'
+import { EQ_BANDS } from '../audio/dsp'
+import { I } from './icons'
+
+const STAGES = [
+  ['SPECTRAL EXCITER', 'HF harmonic reconstruction'],
+  ['M/S SOUNDSTAGE', 'width + convolution room pad'],
+  ['TUBE WARMTH', 'analog-style soft-clip drive'],
+  ['LOUDNESS LEVEL', 'ReplayGain-style normalization'],
+]
+
+/** Full panel content (used by desktop drawer AND mobile sheet). */
+export function EQPanelContent() {
+  const { enhanceOn, setEnhance, normalizeOn, setNormalize, normDb } = usePlayer()
+  const { mode, setMode, bench, tier } = useQuality()
+  const [gains, setGains] = useState(() => (engine.ready ? engine.getBandValues() : new Array(EQ_BANDS.length).fill(0)))
+
+  const setBand = (i, v) => {
+    const db = parseFloat(v)
+    setGains((g) => g.map((x, j) => (j === i ? db : x)))
+    engine.ensure()
+    engine.setBand(i, db)
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+        <div className="mb-3 flex items-center justify-between text-[9px] tracking-[0.2em] text-white/30">
+          <span>7-BAND PARAMETRIC</span>
+          <button
+            onClick={() => setGains(new Array(EQ_BANDS.length).fill(0)) || EQ_BANDS.forEach((_, i) => setBand(i, 0))}
+            className="uppercase tracking-[0.2em] text-white/30 transition-colors hover:text-acc"
+          >
+            Flat
+          </button>
+        </div>
+        <div className="flex justify-between">
+          {EQ_BANDS.map((b, i) => (
+            <div key={b.label} className="flex flex-col items-center gap-1.5">
+              <span className="h-4 text-[9px] tabular-nums text-white/40">
+                {gains[i] > 0 ? `+${gains[i].toFixed(0)}` : gains[i].toFixed(0)}
+              </span>
+              <input
+                type="range"
+                className="vslider"
+                min={-12}
+                max={12}
+                step={0.5}
+                value={gains[i]}
+                onChange={(e) => setBand(i, e.target.value)}
+              />
+              <span className="text-[9px] tracking-wider text-white/35">{b.label}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <ToggleCard
+          title="ENHANCE"
+          sub="Exciter · soundstage · warmth"
+          on={enhanceOn}
+          onToggle={() => setEnhance(!enhanceOn)}
+        />
+        <ToggleCard
+          title="NORMALIZE"
+          sub={normalizeOn ? `leveling · ${normDb ? `${normDb > 0 ? '+' : ''}${normDb.toFixed(1)} dB` : 'measuring…'}` : 'loudness leveling off'}
+          on={normalizeOn}
+          onToggle={() => setNormalize(!normalizeOn)}
+        />
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+        <div className="mb-2.5 flex items-center justify-between">
+          <span className="text-[9px] tracking-[0.2em] text-white/30">RENDER CLARITY</span>
+          {bench && (
+            <span className="text-[9px] tracking-wider text-white/25">
+              {bench.cores}C · {bench.gpuTier.toUpperCase()} GPU · {bench.fps} FPS
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-5 gap-1">
+          {['auto', 'high', 'mid', 'low', 'off'].map((m) => {
+            const labels = { auto: 'AUTO', high: 'ULTRA', mid: 'BAL', low: 'SAVE', off: 'OFF' }
+            const active = mode === m
+            return (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className={`rounded-lg border py-1.5 text-[9px] font-semibold tracking-wider transition-all ${
+                  active ? 'border-acc text-acc shadow-acc' : 'border-white/10 text-white/40 hover:border-white/25 hover:text-white/70'
+                }`}
+              >
+                {labels[m]}
+              </button>
+            )
+          })}
+        </div>
+        <div className="mt-2 text-[9px] leading-relaxed text-white/30">
+          Auto measures CPU cores, GPU tier, live frame rate and battery, then scales particles/geometry/bloom.
+          Currently rendering: <span className="text-acc">{tier.toUpperCase()}</span>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        {STAGES.map(([name, sub], i) => (
+          <motion.div
+            key={name}
+            initial={{ opacity: 0, x: 16 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.05 * i }}
+            className="flex items-center gap-3 rounded-xl border border-white/5 bg-white/[0.03] px-3 py-2.5"
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${i === 3 && !normalizeOn ? 'bg-white/20' : 'bg-acc shadow-acc'}`} />
+            <div>
+              <div className="text-[10px] font-semibold tracking-[0.18em] text-white/80">{name}</div>
+              <div className="text-[9px] text-white/35">{sub}</div>
+            </div>
+          </motion.div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ToggleCard({ title, sub, on, onToggle }) {
+  return (
+    <button
+      onClick={onToggle}
+      className={`rounded-2xl border p-3 text-left transition-all duration-300 ${
+        on ? 'border-acc/60 bg-white/[0.05] shadow-acc' : 'border-white/10 bg-white/[0.02] hover:border-white/25'
+      }`}
+    >
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className={`text-[10px] font-bold tracking-[0.2em] ${on ? 'text-acc' : 'text-white/50'}`}>{title}</span>
+        <span className={`relative h-4 w-7 rounded-full transition-colors ${on ? 'bg-acc' : 'bg-white/15'}`}>
+          <motion.span
+            layout
+            transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+            className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${on ? 'right-0.5' : 'left-0.5'}`}
+          />
+        </span>
+      </div>
+      <div className="text-[9px] leading-relaxed text-white/35">{sub}</div>
+    </button>
+  )
+}
+
+/** Desktop slide-in drawer wrapper. */
+export function EQPanel() {
+  const { eqOpen, setEqOpen } = usePlayer()
+  return (
+    <AnimatePresence>
+      {eqOpen && (
+        <motion.aside
+          initial={{ x: 300, opacity: 0 }}
+          animate={{ x: 0, opacity: 1 }}
+          exit={{ x: 300, opacity: 0 }}
+          transition={{ type: 'spring', stiffness: 280, damping: 30 }}
+          className="glass absolute bottom-0 right-0 top-0 z-20 flex w-[292px] flex-col gap-4 overflow-y-auto border-l border-white/10 p-5"
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-semibold tracking-[0.25em] text-white/85">SIGNAL CHAIN</div>
+              <div className="text-[9px] tracking-[0.2em] text-white/30">REAL-TIME DSP · 32-BIT FLOAT</div>
+            </div>
+            <motion.button
+              whileTap={{ scale: 0.85 }}
+              onClick={() => setEqOpen(false)}
+              className="rounded-lg p-1.5 text-white/40 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <I.Close className="h-4 w-4" />
+            </motion.button>
+          </div>
+          <EQPanelContent />
+        </motion.aside>
+      )}
+    </AnimatePresence>
+  )
+}

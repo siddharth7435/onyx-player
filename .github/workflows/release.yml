@@ -1,0 +1,72 @@
+name: Release
+
+# Tag a commit like  v1.1.0  → this pipeline builds all three artifacts
+# and attaches them to the matching GitHub Release automatically:
+#   onyx-setup.exe · onyx-android.apk · dist.zip
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ---------------- Web bundle → dist.zip ----------------
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - run: npm run pack:web
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist.zip
+          generate_release_notes: true
+
+  # ---------------- Windows installer → onyx-setup.exe ----------------
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - run: npm run setup:ytdlp            # pulls yt-dlp.exe into resources/bin
+      - run: npm run build
+      - run: npx electron-builder --win nsis
+      - run: |
+          $exe = Get-ChildItem release/*.exe | Select-Object -First 1
+          Copy-Item $exe.FullName release/onyx-setup.exe
+        shell: pwsh
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/onyx-setup.exe
+
+  # ---------------- Android package → onyx-android.apk ----------------
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap add android || true
+      - run: npx cap sync android
+      - run: ./gradlew assembleDebug
+        working-directory: android
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk onyx-android.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: onyx-android.apk
+
+  # SIGNED RELEASE BUILDS: add ANDROID_KEYSTORE_BASE64 + KEYSTORE_* secrets,
+  # switch assembleDebug → assembleRelease and add a jarsigner/apksigner step.
+  # The debug APK above still installs on any device (auto debug-signed).

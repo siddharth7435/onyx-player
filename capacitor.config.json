@@ -1,0 +1,19 @@
+{
+  "appId": "com.onyx.player",
+  "appName": "ONYX",
+  "webDir": "dist",
+  "backgroundColor": "#050507",
+  "android": {
+    "backgroundColor": "#050507",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "backgroundColor": "#050507"
+    }
+  }
+}

@@ -1,0 +1,129 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---------- base ---------- */
+:root {
+  --acc: #00e5ff; /* live accent: swapped per listening mode at runtime */
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-onyx text-white overflow-hidden antialiased;
+  font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  user-select: none;
+}
+
+/* ---------- accent utilities (track --acc) ---------- */
+.text-acc { color: var(--acc); }
+.bg-acc { background-color: var(--acc); }
+.border-acc { border-color: var(--acc); }
+.shadow-acc { box-shadow: 0 0 16px color-mix(in srgb, var(--acc) 45%, transparent); }
+.shadow-acc-lg { box-shadow: 0 0 34px color-mix(in srgb, var(--acc) 40%, transparent); }
+.ring-acc { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 55%, transparent); }
+
+.glass {
+  background: color-mix(in srgb, #0b0b13 62%, transparent);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+}
+
+/* ---------- scrollbars ---------- */
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--acc) 55%, transparent); }
+
+/* ---------- vertical EQ sliders ---------- */
+input[type='range'].vslider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 22px;
+  height: 120px;
+  background: transparent;
+  cursor: pointer;
+}
+input[type='range'].vslider::-webkit-slider-runnable-track {
+  width: 4px;
+  margin: 0 auto;
+  border-radius: 4px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--acc) 70%, transparent), rgba(255,255,255,0.08));
+}
+input[type='range'].vslider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-left: -6px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 2px solid var(--acc);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--acc) 60%, transparent);
+}
+input[type='range'].vslider::-moz-range-track {
+  width: 4px; border-radius: 4px; background: rgba(255,255,255,0.1);
+}
+input[type='range'].vslider::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 9999px; background: #fff; border: 2px solid var(--acc);
+}
+
+/* ---------- horizontal sliders ---------- */
+input[type='range'].hslider {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+}
+input[type='range'].hslider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 2px solid var(--acc);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--acc) 60%, transparent);
+  transition: transform 0.15s ease;
+}
+input[type='range'].hslider::-webkit-slider-thumb:hover { transform: scale(1.25); }
+input[type='range'].hslider::-moz-range-thumb {
+  width: 12px; height: 12px; border-radius: 9999px; background: #fff; border: 2px solid var(--acc);
+}
+
+/* ---------- hero equalizer bars ---------- */
+.eqbars { display: flex; gap: 5px; align-items: flex-end; height: 26px; }
+.eqbars span {
+  width: 4px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--acc);
+  transform-origin: bottom;
+  animation: eqbar 1.1s ease-in-out infinite;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--acc) 60%, transparent);
+}
+.eqbars span:nth-child(2) { animation-delay: 0.15s; }
+.eqbars span:nth-child(3) { animation-delay: 0.3s; }
+.eqbars span:nth-child(4) { animation-delay: 0.45s; }
+.eqbars span:nth-child(5) { animation-delay: 0.6s; }
+
+@keyframes eqbar {
+  0%, 100% { transform: scaleY(0.25); }
+  35% { transform: scaleY(1); }
+  70% { transform: scaleY(0.55); }
+}
+
+/* drag region for the frameless window */
+.drag-region { -webkit-app-region: drag; }
+.no-drag { -webkit-app-region: no-drag; }

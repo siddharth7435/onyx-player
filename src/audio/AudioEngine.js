@@ -259,10 +259,10 @@ export class AudioEngine {
   }
 
   /** Main stream entry. Starts on the inactive deck when something is playing (= gapless crossfade). */
-  async playStream(url, { fade = FADE } = {}) {
+  async playStream(url, { fade = FADE, forceDirect = false } = {}) {
     this.ensure()
     this._stopBuffer()
-    const useDsp = await this._canUseDsp(url)
+    const useDsp = forceDirect ? false : await this._canUseDsp(url)
     this._setTransport(useDsp ? 'dsp' : 'direct')
 
     const wasPlaying = this.playing

@@ -13,6 +13,10 @@ import { netQuality } from '../utils/net'
 import { storage } from '../utils/storage'
 import { bridge } from '../services/bridge.js'
 
+let reqToken = 0
+let errTimer = null
+let lastResolve = null // {id, pending:[{url,codec,abr}]} — stream candidate ladder
+
 export const usePlayer = create((set, get) => ({
   query: '',
   items: [],
@@ -126,6 +130,10 @@ export const usePlayer = create((set, get) => ({
       if (token !== reqToken) return
       if (!res.ok) throw new Error(res.error)
 
+      lastResolve = {
+        id: track.id,
+        pending: Array.isArray(res.candidates) ? res.candidates.slice(1) : [],
+      }
       await engine.playStream(res.url)
       if (token !== reqToken) return
       set({
@@ -217,7 +225,27 @@ engine.onNearEnd = async () => {
 engine.onAutoAdvance = () => usePlayer.getState()._advanceToPrimed()
 engine.onEnded = () => usePlayer.getState().next(false)
 engine.onTransport = (transport) => usePlayer.setState({ transport })
+
+// Debug handle for support/diagnostics (read-only usage expected).
+if (typeof window !== 'undefined') window.__onyxStore = usePlayer
 engine.onMediaError = (code) => {
+  const s = usePlayer.getState()
+  const cur = s.current
+  // Walk the candidate ladder (web): direct → server-proxied mirrors.
+  if (cur && lastResolve?.id === cur.id && lastResolve.pending.length) {
+    const next = lastResolve.pending.shift()
+    s.setError(`Stream route failed (code ${code ?? '?'}) — trying mirror ${Math.max(1, 5 - lastResolve.pending.length)}/4…`)
+    engine
+      .playStream(next.url, { forceDirect: true })
+      .then(() => usePlayer.setState({ status: 'playing' }))
+      .catch(() => engine.onMediaError(2))
+    return
+  }
   usePlayer.setState({ status: 'error' })
-  usePlayer.getState().setError(`Audio failed to load (code ${code ?? '?'}). Try another result — or run \`npm run yt:update\` on desktop.`)
+  const isDesktop = typeof window !== 'undefined' && !!window.onyx
+  s.setError(
+    isDesktop
+      ? `Audio failed to load (code ${code ?? '?'}). Run \`npm run yt:update\` and try again.`
+      : 'Free web backends are being rate-limited right now (all mirrors busy). Local files, lyrics & the desktop app still work — retry in a bit. ✦',
+  )
 }

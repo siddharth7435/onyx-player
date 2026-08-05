@@ -1,7 +1,7 @@
 {
   "name": "onyx-player",
   "productName": "ONYX",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Free, open-source, zero-account desktop music deck for Hindi, Phonk & Lofi. Streams audio via yt-dlp through a real-time hi-fi enhancement engine with a 3D rhythm visualizer.",
   "license": "MIT",
   "private": true,

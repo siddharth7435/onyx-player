@@ -209,6 +209,15 @@ else {
   app.on('second-instance', () => {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus() }
   })
-  app.whenReady().then(createWindow)
+  app.whenReady().then(() => {
+    createWindow()
+    // Self-heal: refresh the bundled yt-dlp in the background. YouTube changes
+    // its internals regularly and a stale extractor is the #1 cause of "it
+    // worked yesterday, today nothing plays". Fire-and-forget — on failure the
+    // existing binary simply keeps working.
+    try {
+      execFile(ytdlpPath(), ['-U'], { timeout: 120000, windowsHide: true }, () => {})
+    } catch { /* offline / pip install — ignore */ }
+  })
   app.on('window-all-closed', () => app.quit())
 }

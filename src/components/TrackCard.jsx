@@ -66,6 +66,10 @@ export function TrackCard({ track, index, list }) {
         <span className="shrink-0 rounded-md border border-acc/40 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-acc">
           LOCAL
         </span>
+      ) : track.source === 'audius' ? (
+        <span className="shrink-0 rounded-md border border-emerald-300/30 bg-emerald-300/5 px-1.5 py-0.5 text-[10px] tabular-nums text-emerald-300">
+          ✦ {fmtTime(track.duration)}
+        </span>
       ) : (
         <span className="shrink-0 rounded-md bg-black/40 px-1.5 py-0.5 text-[10px] tabular-nums text-white/45">
           {fmtTime(track.duration)}

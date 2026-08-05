@@ -27,6 +27,8 @@
 
 **🎧 Hi-Fidelity Audio Engine**
 - **Lossless local playback** — FLAC, WAV, MP3, OGG, M4A: fully decoded into memory for *mathematically gapless*, seek-anywhere buffer playback (ALAC support depends on the OS/browser codec)
+- **✦ Audius always-on shelf** — every search also queries the open, legal Audius catalog (green badges). It plays even when every free YouTube relay is being rate-limited, on web *and* Android — no account, no key, CORS-open streams that even feed the DSP chain
+- **Self-healing desktop extractor** — the bundled yt-dlp updates itself in the background on every launch, so YouTube-side changes never leave your app broken overnight
 - **High-bitrate streaming** — resolves the best available audio-only streams via yt-dlp, with a **network-adaptive** fallback to lighter formats on slow links so playback never stutters
 - **Real-time 32-bit DSP chain** — 7-band parametric EQ, spectral exciter, M/S soundstage widener + generated convolution room pad, tube-style warmth, glue compressor and a soft-clip ceiling
 - **ReplayGain-style normalization** — true full-file loudness analysis on local files; rolling loudness leveling on streams. One volume, every track

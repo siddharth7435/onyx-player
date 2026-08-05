@@ -12,6 +12,7 @@ import { dominantColor } from '../utils/color'
 import { netQuality } from '../utils/net'
 import { storage } from '../utils/storage'
 import { bridge } from '../services/bridge.js'
+import { searchAudius, audiusStreamUrl } from '../services/audius.js'
 
 let reqToken = 0
 let errTimer = null
@@ -26,6 +27,9 @@ export const usePlayer = create((set, get) => ({
   loadingMore: false,
   recent: storage.get('recent', []),
   tab: 'results',
+  auItems: [], // Audius "always-on" shelf — plays even when YouTube relays are blocked
+  srcTab: 'yt', // 'yt' | 'au' — which shelf the results list shows
+  setSrcTab: (srcTab) => set({ srcTab }),
 
   queue: [],
   index: -1,
@@ -66,10 +70,17 @@ export const usePlayer = create((set, get) => ({
     if (!query) return
     const recent = [query, ...get().recent.filter((r) => r.toLowerCase() !== query.toLowerCase())].slice(0, 8)
     storage.set('recent', recent)
-    set({ query, recent, searching: true, error: null, tab: 'results', items: [], page: -1, hasMore: true })
+    set({ query, recent, searching: true, error: null, tab: 'results', items: [], page: -1, hasMore: true, auItems: [], srcTab: 'yt' })
+    // Audius shelf loads in parallel — never blocks or breaks YouTube search,
+    // and it's still there playing when every free YouTube relay is blocked.
+    searchAudius(query).then((au) => {
+      if (get().query === query) set({ auItems: au })
+    })
     try {
       const res = await get()._fetchPage(query, 0)
       set({ items: res.results, page: 0, hasMore: res.hasMore, searching: false })
+      // YouTube came back empty but the always-on shelf didn't → surface it.
+      if (!res.results.length && get().auItems.length) set({ srcTab: 'au' })
     } catch (e) {
       set({ searching: false, hasMore: false })
       get().setError(`Search failed: ${e.message}`)
@@ -122,6 +133,16 @@ export const usePlayer = create((set, get) => ({
         if (token !== reqToken) return
         const { d } = engine.getPosition()
         set({ status: 'playing', transport: 'buffer', current: { ...track, duration: d, codec: 'local', abr: 0 } })
+        return
+      }
+
+      // Audius shelf: direct URL, zero middlemen — no resolve, no ladder.
+      if (track.source === 'audius') {
+        lastResolve = { id: track.id, pending: [] }
+        await engine.playStream(audiusStreamUrl(track.id))
+        if (token !== reqToken) return
+        set({ status: 'playing', current: { ...track, codec: 'audius', abr: 320 } })
+        dominantColor(track.thumb).then((accent) => { if (token === reqToken) set({ accent }) })
         return
       }
 
@@ -214,6 +235,14 @@ engine.onNearEnd = async () => {
   if (transport === 'buffer' || !queue.length) return
   const next = queue[(index + 1) % queue.length]
   if (!next || next.local) return
+  // Audius needs no resolve — prime the direct URL straight away.
+  if (next.source === 'audius') {
+    try {
+      await engine.prime(audiusStreamUrl(next.id))
+      usePlayer.setState({ _primedMeta: { track: { ...next, codec: 'audius', abr: 320 }, index: (index + 1) % queue.length } })
+    } catch { /* prefetch is best-effort */ }
+    return
+  }
   try {
     const res = await bridge().resolve(next.id, netQuality())
     if (!res.ok) return
@@ -243,9 +272,16 @@ engine.onMediaError = (code) => {
   }
   usePlayer.setState({ status: 'error' })
   const isDesktop = typeof window !== 'undefined' && !!window.onyx
+  if (cur?.source === 'audius') {
+    s.setError('Audius stream hiccuped — tap the track again (their gateway retries on its own).')
+    return
+  }
+  const hasShelf = (s.auItems || []).length > 0
   s.setError(
     isDesktop
       ? `Audio failed to load (code ${code ?? '?'}). Run \`npm run yt:update\` and try again.`
-      : 'Free web backends are being rate-limited right now (all mirrors busy). Local files, lyrics & the desktop app still work — retry in a bit. ✦',
+      : hasShelf
+        ? 'All free YouTube mirrors are busy right now — the green ✦ AUDIUS shelf plays even during these blocks. Local files & the desktop app are unaffected.'
+        : 'Free web backends are being rate-limited right now (all mirrors busy). Local files, lyrics & the desktop app still work — retry in a bit. ✦',
   )
 }

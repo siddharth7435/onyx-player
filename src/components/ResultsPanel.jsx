@@ -11,7 +11,9 @@ export function ResultsPanel() {
   const {
     items, queue, current, tab, setTab,
     searching, loadingMore, hasMore, loadMore, playAt,
+    auItems, srcTab, setSrcTab,
   } = usePlayer()
+  const shown = srcTab === 'au' ? auItems : items
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -39,6 +41,30 @@ export function ResultsPanel() {
         ))}
       </div>
 
+      {(auItems.length > 0 || searching) && tab === 'results' && (
+        <div className="mb-2 flex shrink-0 gap-1">
+          {[
+            ['yt', `YouTube${items.length ? ` · ${items.length}` : ''}`],
+            ['au', `✦ Audius${auItems.length ? ` · ${auItems.length}` : ''}`],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setSrcTab(id)}
+              className={`flex-1 rounded-md border px-1 py-1 text-[10px] font-medium tracking-wide transition-colors ${
+                srcTab === id
+                  ? id === 'au'
+                    ? 'border-emerald-300/40 bg-emerald-300/10 text-emerald-300'
+                    : 'border-white/15 bg-white/[0.06] text-white/80'
+                  : 'border-white/5 text-white/35 hover:border-white/15 hover:text-white/60'
+              }`}
+            >
+              {label}
+              {id === 'au' && <span className="ml-1 text-[8px] uppercase text-emerald-300/50">always-on</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
       <AnimatePresence mode="wait">
         {tab === 'results' ? (
           <motion.div
@@ -49,23 +75,31 @@ export function ResultsPanel() {
             transition={{ duration: 0.15 }}
             className="flex min-h-0 flex-1 flex-col"
           >
-            {items.length === 0 && !searching && <EmptyState />}
-            {items.length === 0 && searching && <SkeletonRows />}
-            {items.length > 0 && (
+            {shown.length === 0 && !searching && <EmptyState />}
+            {shown.length === 0 && searching && <SkeletonRows />}
+            {shown.length > 0 && (
               <VirtualList
-                items={items}
+                items={shown}
                 rowHeight={ROW_H}
                 overscan={6}
                 endThreshold={VIRTUAL_OVERSHOOT}
-                onEndReached={loadMore}
-                renderRow={(track, i) => <TrackCard track={track} index={i} list={items} />}
+                onEndReached={srcTab === 'au' ? undefined : loadMore}
+                renderRow={(track, i) => <TrackCard track={track} index={i} list={shown} />}
                 footer={
-                  <div className="grid h-12 place-items-center">
-                    {loadingMore && <I.Spinner className="h-4 w-4 animate-spin text-acc" />}
-                    {!hasMore && !loadingMore && (
-                      <span className="text-[10px] uppercase tracking-[0.25em] text-white/20">End of results</span>
-                    )}
-                  </div>
+                  srcTab === 'au' ? (
+                    <div className="grid h-12 place-items-center">
+                      <span className="text-[9px] uppercase tracking-[0.2em] text-emerald-300/40">
+                        ✦ open catalog — plays during YouTube blocks
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="grid h-12 place-items-center">
+                      {loadingMore && <I.Spinner className="h-4 w-4 animate-spin text-acc" />}
+                      {!hasMore && !loadingMore && (
+                        <span className="text-[10px] uppercase tracking-[0.25em] text-white/20">End of results</span>
+                      )}
+                    </div>
+                  )
                 }
               />
             )}

@@ -49,6 +49,7 @@ export class AudioEngine {
     this.onAutoAdvance = null  // → store swaps to the primed track (sample-timed)
     this.onProgress = null
     this.onTransport = null
+    this.onMediaError = null
     this._bandValues = new Array(EQ_BANDS.length).fill(0)
     this._level = { bass: 0, mid: 0, treble: 0, rms: 0 }
     this._corsCache = new Map()
@@ -172,10 +173,16 @@ export class AudioEngine {
     const el = new Audio()
     el.crossOrigin = 'anonymous'
     el.preload = 'auto'
-    el.volume = 0
+    el.volume = 1 // deck GAIN controls DSP level; element volume only used by DIRECT ramps
     const gain = this.ctx.createGain()
     gain.gain.value = 0
     const deck = { el, gain, srcNode: null, direct: false }
+    el.addEventListener('error', () => {
+      if (el.src && i === this.active && this.transport !== 'buffer') {
+        this.playing = false
+        this.onMediaError && this.onMediaError(el.error?.code)
+      }
+    })
     el.addEventListener('ended', () => {
       if (i === this.active && this.transport !== 'buffer' && !this._autoFired) {
         this.onEnded && this.onEnded()
@@ -264,7 +271,14 @@ export class AudioEngine {
     const prevDeck = this.decks[this.active]
 
     nextDeck.direct = !useDsp
-    if (useDsp) this._attachDeck(nextDeck)
+    if (useDsp) {
+      this._attachDeck(nextDeck)
+      nextDeck.el.crossOrigin = 'anonymous'
+    } else {
+      // no-cors playback: the CORS attribute must be ABSENT or the media
+      // element itself refuses to load the resource (this was "click → silence")
+      nextDeck.el.removeAttribute('crossorigin')
+    }
     nextDeck.el.preload = 'auto'
     nextDeck.el.src = url
     nextDeck.el.currentTime = 0
@@ -287,7 +301,12 @@ export class AudioEngine {
     const deck = this.decks[1 - this.active]
     const useDsp = this.transport !== 'direct' && (await this._canUseDsp(url))
     deck.direct = !useDsp
-    if (useDsp) this._attachDeck(deck)
+    if (useDsp) {
+      this._attachDeck(deck)
+      deck.el.crossOrigin = 'anonymous'
+    } else {
+      deck.el.removeAttribute('crossorigin')
+    }
     deck.el.preload = 'auto'
     deck.el.src = url
     this._primed = { url, deck: 1 - this.active }

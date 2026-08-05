@@ -217,3 +217,7 @@ engine.onNearEnd = async () => {
 engine.onAutoAdvance = () => usePlayer.getState()._advanceToPrimed()
 engine.onEnded = () => usePlayer.getState().next(false)
 engine.onTransport = (transport) => usePlayer.setState({ transport })
+engine.onMediaError = (code) => {
+  usePlayer.setState({ status: 'error' })
+  usePlayer.getState().setError(`Audio failed to load (code ${code ?? '?'}). Try another result — or run \`npm run yt:update\` on desktop.`)
+}

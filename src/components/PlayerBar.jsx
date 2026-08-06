@@ -8,7 +8,7 @@ import { I } from './icons'
 const TRANSPORT_LABEL = { dsp: 'DSP', direct: 'DIRECT', buffer: 'LOSSLESS' }
 
 export function PlayerBar() {
-  const { current, status, toggle, next, prev, lyricsOpen, setLyricsOpen, setEqOpen, eqOpen, transport } = usePlayer()
+  const { current, status, toggle, next, prev, lyricsOpen, setLyricsOpen, setEqOpen, eqOpen, transport, videoOpen, setVideoOpen } = usePlayer()
   const idle = !current
 
   /* swipe-to-skip (mobile): horizontal pan past 70 px */
@@ -96,6 +96,9 @@ export function PlayerBar() {
 
       {/* ---- right cluster (desktop) ---- */}
       <div className="hidden w-[300px] items-center justify-end gap-2.5 md:flex">
+        <IconBtn active={videoOpen} onClick={() => setVideoOpen(!videoOpen)} disabled={idle} title="Video corner (muted YouTube visual)">
+          <I.Video className="h-5 w-5" />
+        </IconBtn>
         <IconBtn active={lyricsOpen} onClick={() => setLyricsOpen(!lyricsOpen)} title="Lyrics">
           <I.Note className="h-5 w-5" />
         </IconBtn>
@@ -133,14 +136,15 @@ function TransportButtons({ idle, status, toggle, next, prev }) {
   )
 }
 
-function IconBtn({ active, onClick, title, children }) {
+function IconBtn({ active, onClick, title, children, disabled }) {
   return (
     <motion.button
       whileTap={{ scale: 0.85 }}
       whileHover={{ y: -2 }}
       onClick={onClick}
       title={title}
-      className={`rounded-xl border p-2.5 transition-all duration-300 ${
+      disabled={disabled}
+      className={`rounded-xl border p-2.5 transition-all duration-300 disabled:opacity-25 ${
         active ? 'border-acc text-acc shadow-acc' : 'border-white/10 text-white/50 hover:border-white/30 hover:text-white'
       }`}
     >

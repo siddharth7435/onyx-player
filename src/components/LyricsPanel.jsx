@@ -71,7 +71,9 @@ export function LyricsPanelContent() {
   if (!current) return <Shell message="Play a track to see lyrics." />
   if (!record) return <Shell loading message={`Finding lyrics for “${current.title.slice(0, 40)}”…`} />
   if (record.status === 'instrumental') return <Shell message="This one is instrumental — just vibe. 🎧" />
-  if (record.status === 'none') return <Shell message="Lyrics not found for this track yet." />
+  if (record.status === 'none') {
+    return <Shell message="Not in any free lyrics catalog — checked LRCLIB + lyrics.ovh with cleaned artist/title variants. ONYX never invents lyrics." />
+  }
   if (record.status === 'error') return <Shell message="Lyrics service unreachable. Retry on the next track." />
 
   const tabs = [

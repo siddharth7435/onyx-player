@@ -42,6 +42,7 @@ export const usePlayer = create((set, get) => ({
   accent: [0, 229, 255],
   eqOpen: false,
   lyricsOpen: false,
+  videoOpen: false, // muted YouTube visual corner for the current track
   enhanceOn: true,
   normalizeOn: true,
   restoreOn: storage.get('restore.on', true),
@@ -53,6 +54,7 @@ export const usePlayer = create((set, get) => ({
   setTab: (tab) => set({ tab }),
   setEqOpen: (eqOpen) => set({ eqOpen }),
   setLyricsOpen: (lyricsOpen) => set({ lyricsOpen }),
+  setVideoOpen: (videoOpen) => set({ videoOpen }),
 
   setError: (error) => {
     clearTimeout(errTimer)

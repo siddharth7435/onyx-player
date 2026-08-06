@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { usePlayer } from '../store/usePlayerStore'
-import { useQuality, } from '../store/useQualityStore'
 import { engine } from '../audio/engineSingleton'
 import { EQ_BANDS } from '../audio/dsp'
 import { I } from './icons'
@@ -21,7 +20,6 @@ export function EQPanelContent() {
     enhanceOn, setEnhance, normalizeOn, setNormalize, normDb,
     restoreOn, setRestore, restAir, setRestAir, restSub, setRestSub, transport,
   } = usePlayer()
-  const { mode, setMode, bench, tier } = useQuality()
   const [gains, setGains] = useState(() => (engine.ready ? engine.getBandValues() : new Array(EQ_BANDS.length).fill(0)))
 
   const setBand = (i, v) => {
@@ -118,38 +116,6 @@ export function EQPanelContent() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
-        <div className="mb-2.5 flex items-center justify-between">
-          <span className="text-[9px] tracking-[0.2em] text-white/30">RENDER CLARITY</span>
-          {bench && (
-            <span className="text-[9px] tracking-wider text-white/25">
-              {bench.cores}C · {bench.gpuTier.toUpperCase()} GPU · {bench.fps} FPS
-            </span>
-          )}
-        </div>
-        <div className="grid grid-cols-5 gap-1">
-          {['auto', 'high', 'mid', 'low', 'off'].map((m) => {
-            const labels = { auto: 'AUTO', high: 'ULTRA', mid: 'BAL', low: 'SAVE', off: 'OFF' }
-            const active = mode === m
-            return (
-              <button
-                key={m}
-                onClick={() => setMode(m)}
-                className={`rounded-lg border py-1.5 text-[9px] font-semibold tracking-wider transition-all ${
-                  active ? 'border-acc text-acc shadow-acc' : 'border-white/10 text-white/40 hover:border-white/25 hover:text-white/70'
-                }`}
-              >
-                {labels[m]}
-              </button>
-            )
-          })}
-        </div>
-        <div className="mt-2 text-[9px] leading-relaxed text-white/30">
-          Auto measures CPU cores, GPU tier, live frame rate and battery, then scales particles/geometry/bloom.
-          Currently rendering: <span className="text-acc">{tier.toUpperCase()}</span>
-        </div>
-      </div>
-
       <div className="flex flex-col gap-2">
         {STAGES.map(([name, sub], i) => (
           <motion.div
@@ -159,7 +125,7 @@ export function EQPanelContent() {
             transition={{ delay: 0.05 * i }}
             className="flex items-center gap-3 rounded-xl border border-white/5 bg-white/[0.03] px-3 py-2.5"
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${i === 3 && !normalizeOn ? 'bg-white/20' : 'bg-acc shadow-acc'}`} />
+            <span className={`h-1.5 w-1.5 rounded-full ${i === 5 && !normalizeOn ? 'bg-white/20' : 'bg-acc shadow-acc'}`} />
             <div>
               <div className="text-[10px] font-semibold tracking-[0.18em] text-white/80">{name}</div>
               <div className="text-[9px] text-white/35">{sub}</div>

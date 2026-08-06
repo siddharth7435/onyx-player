@@ -46,6 +46,8 @@ repositories {
 }
 
 dependencies {
+    // Capacitor plugin runtime (Plugin / PluginCall / JSObject / annotation)
+    implementation project(':capacitor-android')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     // The extractor engine (resolved from jitpack.io — see root android/build.gradle)
     implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.26.4'

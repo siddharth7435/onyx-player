@@ -42,8 +42,9 @@
 
 **🌌 Adaptive 3D Visualizer (React Three Fiber)**
 - Simplex-displaced audio orb, vinyl ring platter, particle shell, bloom — the same Vite-powered scene on every platform
-- **Hardware benchmarked** — CPU cores, GPU tier, measured frame rate, battery and reduced-motion probed at startup
-- **Dynamic clarity scaling** — *Ultra / Balanced / Saver / Off* tiers, plus a live FPS watchdog that steps quality **down** mid-session rather than dropping your beat
+- **Glitch-free 3D stage** — the particle orb picks exactly one per-device configuration at load (cores + memory heuristic) and never switches: no watchdog, no mid-playback remounts, no visual bugs
+- **Video corner** — a muted, embedded YouTube visual for the current track in a PiP-style glass corner (sound always through the ONYX engine; labels that block embedding show YouTube's own card)
+- **Lyrics that actually land** — every lookup is cleaned (channel suffixes, "(Official Video)", "Artist - Song" splits, feature tags) and tried against two free catalogs (LRCLIB synced + lyrics.ovh), with progressive tail-trims like "Tum Hi Ho Aashiqui 2 → Tum Hi Ho". ONYX never invents lyrics
 
 **📱 Everywhere, beautifully**
 - **Windows** — single portable `.exe` or NSIS installer via Electron
@@ -57,7 +58,7 @@
 | **Android APK** | NewPipe Extractor runs **on your phone** (pinned version in `capacitor-plugin-onyx-ytextractor/android/build.gradle` — bump + rebuild if YouTube breaks it) | Rock solid; needs an APK rebuild when YouTube changes internals |
 
 > **Why not Play Store / Chrome Web Store?** On-device extraction violates YouTube's ToS, so stores remove such apps. ONYX ships via GitHub Releases and sideloading — free forever, zero accounts.
-- Mobile: collapsible bottom sheet, swipe-to-skip, thumb-first targets, safe-area aware
+- Mobile: liquid-glass panels floating over the 3D orb — search, results, seek and player all visible on first open, full-screen signal-chain/lyrics sheets, swipe-to-skip, safe-area aware
 
 **🔒 Privacy** — no accounts, no logins, no analytics, no update pings. Lyrics caches and recent searches live in *your* localStorage only.
 
@@ -74,27 +75,20 @@
 │  │  ├─ AudioEngine.js   gapless crossfader, CORS-aware transports   │
 │  │  ├─ normalize.js     ReplayGain (full-file) + rolling loudness   │
 │  │  └─ dsp.js           curves / IR / EQ band definitions           │
-│  ├─ system/benchmark.js      hardware probe → clarity tier          │
-│  ├─ store/          zustand — player, adaptive quality              │
-│  ├─ services/lyrics.js       LRCLIB · romanizer · MT cache          │
+│  ├─ store/          zustand — player state (one store)               │
+│  ├─ services/       lyrics ladder · audius · bridges (3 sources)     │
 │  ├─ components/     UI — sheets, drawers, VirtualList, lyrics       │
-│  └─ visualizer/     GLSL orb, rings, particles, FPS watchdog        │
+│  └─ visualizer/     GLSL orb, rings, particles — fixed per-device    │
 │  electron/          frameless window + yt-dlp IPC (paged search)    │
 │  capacitor.config.json          Android target                      │
-│  .github/workflows/release.yml  builds exe + apk + dist.zip on tag  │
+│  .github/workflows/release.yml  builds exe + apk on tag              │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Adaptive particle scaling (how clarity auto-tunes)
 
 ```js
-// src/system/benchmark.js — tier presets consumed by the R3F scene
-export const TIERS = {
-  high: { particles: 700, orbDetail: 48, dpr: [1, 2],    bloom: true  },
-  mid:  { particles: 260, orbDetail: 24, dpr: [1, 1.5],  bloom: true  },
-  low:  { particles: 80,  orbDetail: 10, dpr: [.7, 1],   bloom: false },
-  off:  { particles: 0,   orbDetail: 0,  dpr: [.7, .75], bloom: false },
-}
+
 ```
 
 ```js

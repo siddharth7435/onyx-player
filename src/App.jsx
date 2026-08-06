@@ -14,6 +14,7 @@ import { LyricsPanel, LyricsPanelContent } from './components/LyricsPanel'
 import { PlayerBar, SeekBar } from './components/PlayerBar'
 import { Hero } from './components/Hero'
 import { Toasts } from './components/Toasts'
+import { VideoCorner } from './components/VideoCorner'
 import { I } from './components/icons'
 
 export default function App() {
@@ -77,6 +78,7 @@ export default function App() {
       {/* ---- layer 2: all interface, floating on liquid glass ---- */}
       <TitleBar />
       <Toasts />
+      <VideoCorner />
 
       <input
         ref={fileRef}

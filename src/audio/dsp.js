@@ -13,8 +13,13 @@ export const EQ_BANDS = [
   { type: 'highshelf', freq: 12000, q: 0.7, label: 'AIR'  },
 ]
 
-/** Neutral "Enhance ON" tuning for the parallel stages. */
-export const ENHANCE = { exciter: 0.12, reverb: 0.06, width: 1.06, drive: 0.08 }
+/**
+ * Neutral "Enhance ON" tuning for the parallel stages — deliberately gentle.
+ * These are parallel *additions* to already-mastered tracks: too much reverb
+ * washes out spacious mixes, too much exciter hisses on noisy uploads, too
+ * much M/S smears the centre image, too much drive distorts loud masters.
+ */
+export const ENHANCE = { exciter: 0.06, reverb: 0.025, width: 1.03, drive: 0.045 }
 export const ENHANCE_OFF = { exciter: 0, reverb: 0, width: 1.0, drive: 0 }
 
 /**
@@ -27,7 +32,7 @@ export const ENHANCE_OFF = { exciter: 0, reverb: 0, width: 1.0, drive: 0 }
  *        where phone drivers can actually reproduce them (perceived sub).
  */
 export const RESTORE_MAX = { air: 0.26, sub: 0.30 }
-export const RESTORE_DEFAULT = { air: 0.55, sub: 0.5 }
+export const RESTORE_DEFAULT = { air: 0.55, sub: 0.4 }
 
 const N = 2048
 

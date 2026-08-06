@@ -67,6 +67,12 @@ export const I = {
       <circle cx="19" cy="16.5" r="1.8" />
     </svg>
   ),
+  Video: (p) => (
+    <svg viewBox="0 0 24 24" {...base} {...p}>
+      <rect x="2.5" y="6" width="13" height="12" rx="2" />
+      <path d="m15.5 10.2 6-3v9.6l-6-3" />
+    </svg>
+  ),
   Flame: (p) => (
     <svg viewBox="0 0 24 24" {...base} {...p}>
       <path d="M12 3c1 3-4 5.5-4 10a4 4 0 008 0c0-2-1-3-1-3s3 1.5 3 5a6 6 0 11-12 0C6 9 11 7 12 3z" />

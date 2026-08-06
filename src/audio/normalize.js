@@ -47,8 +47,8 @@ export async function computeReplayGainDb(buffer) {
 
 /** Rolling loudness tracker for streams. */
 export class RollingLoudness {
-  constructor(targetRms = 0.12) {
-    this.targetRms = targetRms // ≈ −14 LUFS program material at −18.4 dBFS RMS
+  constructor(targetRms = 0.1) {
+    this.targetRms = targetRms // conservative: boosting less = less comp/ceiling interaction
     this.reset()
   }
   reset() {
@@ -62,9 +62,11 @@ export class RollingLoudness {
     if (rms > 0.002) { this.sum += rms; this.n++ }
     if (!this.warmed && this.n >= 24) this.warmed = true // ~12 s of music
     if (this.warmed) {
+      // boost cap +6 dB (never inflate quiet songs into the compressor),
+      // slow 0.14 convergence so the level ride is inaudible
       const avg = this.sum / this.n
-      const goal = clamp(20 * Math.log10(this.targetRms / Math.max(avg, 1e-4)), -10, 10)
-      this.db += (goal - this.db) * 0.25
+      const goal = clamp(20 * Math.log10(this.targetRms / Math.max(avg, 1e-4)), -10, 6)
+      this.db += (goal - this.db) * 0.14
     }
     return this.db
   }

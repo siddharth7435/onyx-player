@@ -2,6 +2,25 @@ import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { I } from './icons'
 import pkg from '../../package.json'
+import { usePlayer } from '../store/usePlayerStore'
+
+/** Smartphone: video-corner toggle lives in the header (PlayerBar is full). */
+function MobileVideoBtn() {
+  const { current, videoOpen, setVideoOpen } = usePlayer()
+  if (!current) return null
+  return (
+    <motion.button
+      whileTap={{ scale: 0.85 }}
+      onClick={() => setVideoOpen(!videoOpen)}
+      className={`no-drag mr-2 grid h-8 w-8 place-items-center rounded-lg border transition-colors md:hidden ${
+        videoOpen ? 'border-acc text-acc shadow-acc' : 'border-white/10 text-white/50'
+      }`}
+      title="Video corner (muted visual)"
+    >
+      <I.Video className="h-4 w-4" />
+    </motion.button>
+  )
+}
 
 export function TitleBar() {
   const [maxed, setMaxed] = useState(false)
@@ -21,8 +40,10 @@ export function TitleBar() {
         <span className="text-[13px] font-semibold tracking-[0.35em] text-white/85">ONYX</span>
         <span className="text-[10px] tracking-[0.2em] text-white/30">AUDIO DECK · v{pkg.version}</span>
       </div>
-      {bridge && (
-        <div className="flex h-full">
+      <div className="flex h-full items-center">
+        <MobileVideoBtn />
+        {bridge && (
+          <div className="flex h-full">
           <motion.button whileTap={{ scale: 0.9 }} className={btn} onClick={() => window.onyx.win.min()} title="Minimize">
             <I.Minus className="h-3.5 w-3.5" />
           </motion.button>
@@ -37,8 +58,9 @@ export function TitleBar() {
           >
             <I.Close className="h-4 w-4" />
           </motion.button>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </header>
   )
 }

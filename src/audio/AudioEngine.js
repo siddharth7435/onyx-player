@@ -204,10 +204,13 @@ export class AudioEngine {
     this.rgGain.connect(this.busPost)
     this.sbGain.connect(this.busPost)
 
-    /* output conditioning */
+    /* output conditioning — a TRUE peak-glue, not a constant leveler:
+     * threshold −9 dB + ratio 2 means modern loud masters pass essentially
+     * untouched; only genuine peaks get rounded. (This was the "some songs
+     * lose quality" culprit: −16 dB @ 3:1 squashed everything.) */
     this.comp = ctx.createDynamicsCompressor()
-    this.comp.threshold.value = -16; this.comp.knee.value = 22
-    this.comp.ratio.value = 3; this.comp.attack.value = 0.004; this.comp.release.value = 0.2
+    this.comp.threshold.value = -9; this.comp.knee.value = 12
+    this.comp.ratio.value = 2; this.comp.attack.value = 0.006; this.comp.release.value = 0.24
     this.ceiling = ctx.createWaveShaper(); this.ceiling.curve = makeSoftCeilingCurve()
     this.master = ctx.createGain(); this.master.gain.value = this.volume
     this.normGain = ctx.createGain() // loudness leveling lives here

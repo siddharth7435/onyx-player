@@ -67,6 +67,28 @@ console.log(JSON.stringify(st, null, 1))
 await page.evaluate(() => window.__onyxStore.getState().setEqOpen(true))
 await page.waitForTimeout(900)
 await page.screenshot({ path: 'shots/mobile-3-eqsheet.png' })
+await page.evaluate(() => window.__onyxStore.getState().setEqOpen(false))
+
+console.log('\n== lyrics ladder ==')
+const lyric = await page.evaluate(async () => {
+  const L = window.__onyxLyrics
+  const hit = await L.getLyrics({ id: 'lyr-test-1', artist: 'T-Series', title: 'Arijit Singh - Tum Hi Ho (Official Video) Aashiqui 2' })
+  const miss = await L.getLyrics({ id: 'lyr-test-2', artist: 'Xqz Nothing', title: 'zzz noreal track qqq instrumental' })
+  return { hitStatus: hit.status, source: hit.source, lines: (hit.plain || '').split('\n').length, missStatus: miss.status }
+})
+console.log(JSON.stringify(lyric))
+
+console.log('\n== video corner ==')
+await page.evaluate(() => {
+  window.__onyxStore.setState({ current: { id: 'dQw4w9WgXcQ', title: 'Fake YouTube track', artist: 'x' } })
+  window.__onyxStore.getState().setVideoOpen(true)
+})
+await page.waitForTimeout(500)
+const vid = await page.evaluate(() => {
+  const f = document.querySelector('iframe[src*="youtube-nocookie.com/embed/"]')
+  return { iframePresent: !!f }
+})
+console.log(JSON.stringify(vid))
 
 /* ---------- desktop viewport ---------- */
 const dpage = await (await browser.newContext({ viewport: { width: 1366, height: 800 } })).newPage()
@@ -75,6 +97,9 @@ await dpage.goto('http://localhost:4980/', { waitUntil: 'load' })
 await dpage.waitForTimeout(1800)
 await dpage.screenshot({ path: 'shots/desktop-1-idle.png' })
 
-const pass = layout.searchVisible && layout.canvasPresent && !layout.sheetMinimized && st.status === 'playing' && st.pos?.t > 0 && st.restoreOn
+const pass =
+  layout.searchVisible && layout.canvasPresent && !layout.sheetMinimized &&
+  st.status === 'playing' && st.pos?.t > 0 && st.restoreOn &&
+  lyric.hitStatus === 'ok' && lyric.lines > 3 && lyric.missStatus !== 'ok' && vid.iframePresent
 console.log(`\n${pass ? '✅ MOBILE GLASS LAYOUT + RESTORE OK' : '❌ CHECK FAILED'}`)
 await browser.close(); server.close(); process.exit(pass ? 0 : 1)

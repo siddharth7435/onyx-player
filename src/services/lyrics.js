@@ -75,10 +75,58 @@ async function fetchLrclib(artist, title, duration) {
   return res.json()
 }
 
+/* ------------ second source: lyrics.ovh (free, no key, CORS *) ------------ */
+
+async function fetchOvh(artist, title) {
+  const url = `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
+  const res = await fetch(url, { signal: AbortSignal.timeout(9000) })
+  if (!res.ok) return null
+  const j = await res.json()
+  const lyrics = String(j?.lyrics || '').replace(/\r/g, '').trim()
+  return lyrics.length > 30 ? lyrics : null
+}
+
+/**
+ * Search-shaped guesses, best first. YouTube titles arrive as
+ * "Artist - Song (Official Video) | Channel 4K" — one naive (channel, title)
+ * pair is why lyrics used to come back empty so often.
+ */
+function candidatePairs(track) {
+  const artistRaw = clean(track.artist).replace(/\s*[-–—]?\s*(vevo|official|topic)$/i, '').trim()
+  const title = clean(track.title)
+  const split = /^(.+?)\s[-–—]\s(.+)$/.exec(title) // "Artist - Song (Official…)"
+
+  // Title family: exact → split-part → feature-stripped → parens-stripped
+  const titles = []
+  const addT = (t) => { t = (t || '').replace(/\s{2,}/g, ' ').trim(); if (t && !titles.includes(t)) titles.push(t) }
+  addT(title)
+  if (split) addT(split[2])
+  addT(title.replace(/\s*(?:\(|\[)?(?:feat\.?|ft\.?)\s+.*$/i, ''))
+  addT(title.replace(/\s*\(.*?\)\s*/g, ' '))
+  // …then progressive tail-trims: "Tum Hi Ho Aashiqui 2" → "Tum Hi Ho"
+  for (const b of [...titles]) {
+    const w = b.split(/\s+/)
+    for (let d = 1; d <= 3 && w.length - d >= 2; d++) addT(w.slice(0, -d).join(' '))
+  }
+
+  const artists = []
+  const addA = (a) => { a = (a || '').trim(); if (a && !artists.includes(a)) artists.push(a) }
+  if (split) addA(split[1]) // "Artist - Song": the real artist hides in the title
+  addA(artistRaw)
+
+  const out = []
+  for (const a of artists) for (const t of titles) out.push({ a, t })
+  return out.slice(0, 8)
+}
+
 /**
  * getLyrics(track) →
  * { status:'ok'|'none'|'error', plain, synced:[{t,text}], instrumental,
  *   script, hinglish?(), english?() } — lazily materialized variants.
+ *
+ * Multi-source ladder, no invented words: LRCLIB (synced) per candidate →
+ * lyrics.ovh (plain) per candidate. If every free catalog misses, the answer
+ * is honestly 'none' — ONYX will never hallucinate lyrics.
  */
 export async function getLyrics(track) {
   if (!track?.id) return { status: 'none' }
@@ -87,25 +135,40 @@ export async function getLyrics(track) {
   const ls = readLs()
   if (ls[key]) { mem.set(key, ls[key]); return ls[key] }
 
-  let record
+  let record = { status: 'none' }
   try {
-    const artist = clean(track.artist).replace(/vevo$/i, '').trim() || 'Unknown'
-    const title = clean(track.title)
-    const data = await fetchLrclib(artist, title, track.duration || 0)
-    if (!data || data.instrumental) {
-      record = { status: data?.instrumental ? 'instrumental' : 'none' }
-    } else {
-      const plain = data.plainLyrics || ''
-      const synced = parseLrc(data.syncedLyrics)
-      const script = detectScript(plain)
-      record = {
-        status: 'ok',
-        plain,
-        synced: synced.length ? synced : null,
-        script, // 'devanagari' | 'latin' | 'other'
-        source: 'lrclib',
+    const candidates = candidatePairs(track)
+    let instrumental = false
+    for (const { a, t } of candidates) {
+      try {
+        const data = await fetchLrclib(a, t, track.duration || 0)
+        if (data?.instrumental) { instrumental = true; continue }
+        if (data && (data.plainLyrics || data.syncedLyrics)) {
+          const plain = data.plainLyrics || ''
+          const synced = parseLrc(data.syncedLyrics)
+          record = {
+            status: 'ok',
+            plain: plain || synced.map((l) => l.text).join('\n'),
+            synced: synced.length ? synced : null,
+            script: detectScript(plain),
+            source: 'lrclib',
+          }
+          break
+        }
+      } catch { /* try next candidate */ }
+    }
+    if (record.status !== 'ok' && !instrumental) {
+      for (const { a, t } of candidates) {
+        try {
+          const plain = await fetchOvh(a, t)
+          if (plain) {
+            record = { status: 'ok', plain, synced: null, script: detectScript(plain), source: 'lyrics.ovh' }
+            break
+          }
+        } catch { /* try next candidate */ }
       }
     }
+    if (record.status !== 'ok' && instrumental) record = { status: 'instrumental' }
   } catch (e) {
     record = { status: 'error', error: e.message }
   }
@@ -114,6 +177,9 @@ export async function getLyrics(track) {
   if (record.status === 'ok') writeLs(key, record)
   return record
 }
+
+// Debug handle for the e2e harness / devtools.
+if (typeof window !== 'undefined') window.__onyxLyrics = { getLyrics }
 
 /* ------------ Devanagari → Hinglish (deterministic, local) ------------ */
 

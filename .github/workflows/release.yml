@@ -24,7 +24,7 @@ jobs:
       - run: npm ci
       - run: npm run setup:ytdlp            # pulls yt-dlp.exe into resources/bin
       - run: npm run build
-      - run: npx electron-builder --win nsis
+      - run: npx electron-builder --win nsis --publish never
       - run: |
           $exe = Get-ChildItem release/*.exe | Select-Object -First 1
           Copy-Item $exe.FullName release/onyx-setup.exe
@@ -48,7 +48,8 @@ jobs:
       # android/ is committed (contains the native extractor wiring) — only generate if absent
       - run: '[ -d android ] || npx cap add android'
       - run: npx cap sync android
-      - run: ./gradlew assembleDebug
+      # Windows-committed repos lose the execute bit on gradlew → restore it
+      - run: chmod +x ./gradlew && ./gradlew assembleDebug
         working-directory: android
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk onyx-android.apk
       - uses: softprops/action-gh-release@v2

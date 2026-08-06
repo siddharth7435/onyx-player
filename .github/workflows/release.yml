@@ -1,8 +1,9 @@
 name: Release
 
-# Tag a commit like  v1.1.0  → this pipeline builds all three artifacts
+# Tag a commit like  v1.2.0  → this pipeline builds both app artifacts
 # and attaches them to the matching GitHub Release automatically:
-#   onyx-setup.exe · onyx-android.apk · dist.zip
+#   onyx-setup.exe (Windows) · onyx-android.apk (Android)
+# (No website build — ONYX ships as self-contained apps only.)
 
 on:
   push:
@@ -13,20 +14,6 @@ permissions:
   contents: write
 
 jobs:
-  # ---------------- Web bundle → dist.zip ----------------
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-      - run: npm run pack:web
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist.zip
-          generate_release_notes: true
-
   # ---------------- Windows installer → onyx-setup.exe ----------------
   windows:
     runs-on: windows-latest
@@ -58,7 +45,8 @@ jobs:
       - uses: android-actions/setup-android@v3
       - run: npm ci
       - run: npm run build
-      - run: npx cap add android || true
+      # android/ is committed (contains the native extractor wiring) — only generate if absent
+      - run: '[ -d android ] || npx cap add android'
       - run: npx cap sync android
       - run: ./gradlew assembleDebug
         working-directory: android

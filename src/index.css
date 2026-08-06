@@ -27,10 +27,20 @@ body {
 .shadow-acc-lg { box-shadow: 0 0 34px color-mix(in srgb, var(--acc) 40%, transparent); }
 .ring-acc { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 55%, transparent); }
 
+/* liquid glass — diagonal sheen + heavy blur + inner top highlight */
 .glass {
-  background: color-mix(in srgb, #0b0b13 62%, transparent);
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.025) 36%, rgba(10, 10, 18, 0.44) 100%);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* liquid-glass panel variant for persistent panes (results, sheets, sidebar) */
+.glass-panel {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.015) 34%, rgba(9, 9, 16, 0.52) 100%);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 14px 44px rgba(0, 0, 0, 0.38);
 }
 
 /* ---------- scrollbars ---------- */

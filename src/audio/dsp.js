@@ -17,6 +17,18 @@ export const EQ_BANDS = [
 export const ENHANCE = { exciter: 0.12, reverb: 0.06, width: 1.06, drive: 0.08 }
 export const ENHANCE_OFF = { exciter: 0, reverb: 0, width: 1.0, drive: 0 }
 
+/**
+ * RESTORE engine levels — honest psychoacoustic regeneration, NOT "AI" and
+ * NOT true lossless. Two independent stages:
+ *  AIR — rectifies the surviving 7.5–10.5 kHz octave so its energy doubles
+ *        into 15–21 kHz, the band lossy codecs low-pass away (SBR-class idea,
+ *        same family as HE-AAC, in reverse). Blended low under the program.
+ *  SUB — generates 2nd–4th harmonics of the 30–90 Hz band into 110–420 Hz,
+ *        where phone drivers can actually reproduce them (perceived sub).
+ */
+export const RESTORE_MAX = { air: 0.26, sub: 0.30 }
+export const RESTORE_DEFAULT = { air: 0.55, sub: 0.5 }
+
 const N = 2048
 
 export function makeIdentityCurve() {
@@ -71,4 +83,30 @@ export function genImpulseResponse(ctx, seconds = 1.6, decay = 2.4) {
     }
   }
   return buf
+}
+
+/**
+ * Full-wave rectification curve |x|: feeding a narrow octave band through it
+ * doubles its frequency (a 8–10 kHz band becomes 16–20 kHz). The classic
+ * harmonic-regeneration trick for rebuilding the band lossy codecs delete.
+ */
+export function makeRectifierCurve() {
+  const c = new Float32Array(N)
+  for (let i = 0; i < N; i++) c[i] = Math.abs((i / (N - 1)) * 2 - 1)
+  return c
+}
+
+/**
+ * Asymmetric soft-saturator for the virtual-sub stage: the slight asymmetry
+ * emphasizes even harmonics of deep bass so small speakers "render" sub-bass
+ * psychoacoustically (MaxxBass-style), normalized to ±~1.
+ */
+export function makeSubCurve() {
+  const norm = Math.tanh(1.9)
+  const c = new Float32Array(N)
+  for (let i = 0; i < N; i++) {
+    const x = (i / (N - 1)) * 2 - 1
+    c[i] = Math.tanh(1.9 * x + 0.45 * Math.sign(x) * x * x) / norm
+  }
+  return c
 }

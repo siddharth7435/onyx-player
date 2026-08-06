@@ -46,6 +46,15 @@ const sessions = new Map()
 /* ---------------- instance health ranking ---------------- */
 
 async function ensurePool() {
+  // Power-user escape hatch: self-hosted Piped backend takes top priority.
+  // Set via DevTools console:  localStorage.setItem('onyx.custom.backend',
+  //   JSON.stringify('https://pipedapi.your-domain.example'))
+  const custom = String(storage.get('custom.backend') || '').trim().replace(/\/+$/, '')
+  if (custom.startsWith('https://')) {
+    if (rankedPool?.[0] === custom) return rankedPool
+    const base = rankedPool || storage.get(POOL_KEY)?.ranked || PIPED
+    return (rankedPool = [custom, ...base.filter((h) => h !== custom)])
+  }
   if (rankedPool) return rankedPool
   const cached = storage.get(POOL_KEY)
   if (cached?.at && Date.now() - cached.at < POOL_TTL && Array.isArray(cached.ranked) && cached.ranked.length) {

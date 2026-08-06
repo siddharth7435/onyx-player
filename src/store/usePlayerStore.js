@@ -44,6 +44,9 @@ export const usePlayer = create((set, get) => ({
   lyricsOpen: false,
   enhanceOn: true,
   normalizeOn: true,
+  restoreOn: storage.get('restore.on', true),
+  restAir: storage.get('restore.air', 0.55),
+  restSub: storage.get('restore.sub', 0.5),
   error: null,
 
   setQuery: (query) => set({ query }),
@@ -225,6 +228,20 @@ export const usePlayer = create((set, get) => ({
 
   setEnhance: (on) => { engine.setEnhance(on); set({ enhanceOn: on }) },
   setNormalize: (on) => { engine.setNormalize(on); set({ normalizeOn: on }) },
+
+  setRestore: (on) => { storage.set('restore.on', on); engine.setRestore(on); set({ restoreOn: on }) },
+  setRestAir: (v) => {
+    const x = Math.min(1, Math.max(0, Number(v) || 0))
+    storage.set('restore.air', x)
+    engine.setRestoreAir(x)
+    set({ restAir: x })
+  },
+  setRestSub: (v) => {
+    const x = Math.min(1, Math.max(0, Number(v) || 0))
+    storage.set('restore.sub', x)
+    engine.setRestoreSub(x)
+    set({ restSub: x })
+  },
 }))
 
 /* ---------------- engine wiring ---------------- */

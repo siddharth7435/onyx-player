@@ -7,7 +7,7 @@ import { I } from './icons'
 
 const TRANSPORT_LABEL = { dsp: 'DSP', direct: 'DIRECT', buffer: 'LOSSLESS' }
 
-export function PlayerBar({ onOpenSheet }) {
+export function PlayerBar() {
   const { current, status, toggle, next, prev, lyricsOpen, setLyricsOpen, setEqOpen, eqOpen, transport } = usePlayer()
   const idle = !current
 
@@ -44,7 +44,7 @@ export function PlayerBar({ onOpenSheet }) {
             )}
           </motion.div>
         </AnimatePresence>
-        <div className="min-w-0" onClick={onOpenSheet}>
+        <div className="min-w-0">
           <div className="truncate text-[13px] font-semibold text-white/90">
             {current ? truncate(current.title, 34) : 'Nothing playing'}
           </div>
@@ -75,8 +75,14 @@ export function PlayerBar({ onOpenSheet }) {
       {/* ---- mobile controls ---- */}
       <div className="flex items-center gap-1 md:hidden">
         <motion.button whileTap={{ scale: 0.85 }} onClick={() => setLyricsOpen(!lyricsOpen)} disabled={idle}
+          title="Lyrics"
           className={`grid h-11 w-11 place-items-center rounded-xl border transition-colors ${lyricsOpen ? 'border-acc text-acc' : 'border-white/10 text-white/50'} disabled:opacity-25`}>
           <I.Note className="h-4.5 w-4.5 h-5 w-5" />
+        </motion.button>
+        <motion.button whileTap={{ scale: 0.85 }} onClick={() => setEqOpen(!eqOpen)}
+          title="Signal chain / RESTORE engine"
+          className={`grid h-11 w-11 place-items-center rounded-xl border transition-colors ${eqOpen ? 'border-acc text-acc' : 'border-white/10 text-white/50'}`}>
+          <I.Sliders className="h-5 w-5" />
         </motion.button>
         <motion.button whileTap={{ scale: 0.85 }} onClick={toggle} disabled={idle}
           className="grid h-13 w-13 h-14 w-14 place-items-center rounded-full border border-acc bg-black/50 text-acc shadow-acc disabled:opacity-25">

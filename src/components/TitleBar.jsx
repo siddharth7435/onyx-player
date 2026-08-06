@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { I } from './icons'
+import pkg from '../../package.json'
 
 export function TitleBar() {
   const [maxed, setMaxed] = useState(false)
@@ -18,7 +19,7 @@ export function TitleBar() {
       <div className="flex items-center gap-2.5">
         <div className="h-2.5 w-2.5 rounded-full bg-acc shadow-acc" />
         <span className="text-[13px] font-semibold tracking-[0.35em] text-white/85">ONYX</span>
-        <span className="text-[10px] tracking-[0.2em] text-white/30">AUDIO DECK · v1.0</span>
+        <span className="text-[10px] tracking-[0.2em] text-white/30">AUDIO DECK · v{pkg.version}</span>
       </div>
       {bridge && (
         <div className="flex h-full">

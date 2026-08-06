@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 import { usePlayer } from './store/usePlayerStore'
 import { engine } from './audio/engineSingleton'
 import { useIsMobile } from './hooks/useMediaQuery'
@@ -9,10 +9,9 @@ import { Backdrop } from './components/Backdrop'
 import { SearchBar } from './components/SearchBar'
 import { ResultsPanel } from './components/ResultsPanel'
 import { VisualizerScene } from './visualizer/VisualizerScene'
-import { EQPanel } from './components/EQPanel'
-import { LyricsPanel } from './components/LyricsPanel'
-import { PlayerBar } from './components/PlayerBar'
-import { BottomSheet } from './components/BottomSheet'
+import { EQPanel, EQPanelContent } from './components/EQPanel'
+import { LyricsPanel, LyricsPanelContent } from './components/LyricsPanel'
+import { PlayerBar, SeekBar } from './components/PlayerBar'
 import { Hero } from './components/Hero'
 import { Toasts } from './components/Toasts'
 import { I } from './components/icons'
@@ -33,6 +32,15 @@ export default function App() {
   useEffect(() => {
     document.documentElement.style.setProperty('--acc', rgbHex(accent))
   }, [accent])
+
+  /* Push persisted RESTORE preferences into the engine (fields-only until
+   * the context exists — _buildChain reads them at build time). */
+  useEffect(() => {
+    const s = usePlayer.getState()
+    engine.setRestore(s.restoreOn)
+    engine.setRestoreAir(s.restAir)
+    engine.setRestoreSub(s.restSub)
+  }, [])
 
   /* Global shortcuts. */
   useEffect(() => {
@@ -56,27 +64,18 @@ export default function App() {
 
   const openFiles = () => fileRef.current?.click()
 
-  const main = (
-    <main className="relative min-w-0 flex-1">
-      <VisualizerScene accent={accent} />
-      <Hero />
-      {!isMobile && (
-        <>
-          <EQPanel />
-          <LyricsPanel />
-          <div className="absolute right-4 top-4 z-10 flex gap-2">
-            {!lyricsOpen && <TopBtn label="LYRICS" onClick={() => setLyricsOpen(true)} />}
-            {!eqOpen && <TopBtn label="SIGNAL CHAIN" onClick={() => setEqOpen(true)} />}
-          </div>
-        </>
-      )}
-    </main>
-  )
-
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-onyx">
-      <TitleBar />
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-onyx">
+      {/* ---- layer 0: living album-art wallpaper ---- */}
       <Backdrop />
+      {/* ---- layer 1: the particle field / audio orb — permanent background ---- */}
+      <div className="pointer-events-none fixed inset-0 z-[1]">
+        <VisualizerScene accent={accent} />
+      </div>
+      <Hero />
+
+      {/* ---- layer 2: all interface, floating on liquid glass ---- */}
+      <TitleBar />
       <Toasts />
 
       <input
@@ -89,17 +88,51 @@ export default function App() {
       />
 
       {isMobile ? (
-        /* -------- mobile: visualizer stage + bottom sheet -------- */
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col">
-          {main}
-          <PlayerBar onOpenSheet={() => {}} />
-          <BottomSheet />
-        </div>
+        /* -------- smartphone: everything visible on first open, nothing
+                         minimized — glass panels float over the orb -------- */
+        <>
+          <div className="relative z-10 flex min-h-0 flex-1 flex-col gap-2 px-2.5 pb-1.5 pt-1">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <SearchBar />
+              </div>
+              <motion.button
+                whileTap={{ scale: 0.9 }}
+                onClick={openFiles}
+                className="glass grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/15 text-white/60"
+                title="Play local files"
+              >
+                <I.Folder className="h-5 w-5" />
+              </motion.button>
+            </div>
+            <div className="glass-panel flex min-h-0 flex-1 flex-col rounded-2xl border border-white/10 p-2">
+              <ResultsPanel />
+            </div>
+            <div className="glass-panel shrink-0 rounded-2xl border border-white/10 px-3 py-1.5">
+              <SeekBar />
+            </div>
+          </div>
+          <PlayerBar />
+
+          {/* full-screen liquid-glass sheets — EQ & Lyrics never squashed */}
+          <AnimatePresence>
+            {eqOpen && (
+              <MobileSheet key="eq" title="SIGNAL CHAIN" sub="REAL-TIME DSP · 32-BIT FLOAT" onClose={() => setEqOpen(false)}>
+                <EQPanelContent />
+              </MobileSheet>
+            )}
+            {lyricsOpen && (
+              <MobileSheet key="lyr" title="LYRICS" sub="ORIGINAL · HINGLISH · ENGLISH" onClose={() => setLyricsOpen(false)}>
+                <LyricsPanelContent />
+              </MobileSheet>
+            )}
+          </AnimatePresence>
+        </>
       ) : (
-        /* -------- desktop: sidebar command deck + stage + player bar -------- */
+        /* -------- desktop: sidebar command deck + open stage + player bar -------- */
         <>
           <div className="relative z-10 flex min-h-0 flex-1">
-            <aside className="flex w-[380px] shrink-0 flex-col gap-3 border-r border-white/5 p-4">
+            <aside className="glass-panel m-3 mr-0 flex w-[380px] shrink-0 flex-col gap-3 rounded-2xl border border-white/10 p-4">
               <SearchBar />
               <ResultsPanel />
               <div className="flex items-center justify-between rounded-xl border border-white/5 bg-black/20 px-3 py-2">
@@ -119,24 +152,52 @@ export default function App() {
                 </motion.button>
               </div>
             </aside>
-            {main}
+            <main className="relative min-w-0 flex-1">
+              <EQPanel />
+              <LyricsPanel />
+              <div className="absolute right-4 top-4 z-10 flex gap-2">
+                {!lyricsOpen && <TopBtn label="LYRICS" onClick={() => setLyricsOpen(true)} />}
+                {!eqOpen && <TopBtn label="SIGNAL CHAIN" onClick={() => setEqOpen(true)} />}
+              </div>
+            </main>
           </div>
           <PlayerBar />
         </>
       )}
-
-      {/* mobile floating file button */}
-      {isMobile && (
-        <motion.button
-          whileTap={{ scale: 0.9 }}
-          onClick={openFiles}
-          className="glass absolute right-4 top-14 z-20 grid h-11 w-11 place-items-center rounded-xl border border-white/10 text-white/55 md:hidden"
-          title="Play local files"
-        >
-          <I.Folder className="h-5 w-5" />
-        </motion.button>
-      )}
     </div>
+  )
+}
+
+function MobileSheet({ title, sub, onClose, children }) {
+  return (
+    <motion.div
+      initial={{ y: '100%' }}
+      animate={{ y: 0 }}
+      exit={{ y: '100%' }}
+      transition={{ type: 'spring', stiffness: 300, damping: 34 }}
+      className="glass fixed inset-0 z-40 flex flex-col md:hidden"
+      style={{ paddingTop: 'env(safe-area-inset-top)' }}
+    >
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-3.5">
+        <div>
+          <div className="text-[11px] font-semibold tracking-[0.25em] text-white/85">{title}</div>
+          <div className="text-[9px] tracking-[0.2em] text-white/30">{sub}</div>
+        </div>
+        <motion.button
+          whileTap={{ scale: 0.85 }}
+          onClick={onClose}
+          className="rounded-xl border border-white/15 p-2.5 text-white/60 transition-colors active:bg-white/10"
+        >
+          <I.Close className="h-4 w-4" />
+        </motion.button>
+      </div>
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 20px)' }}
+      >
+        {children}
+      </div>
+    </motion.div>
   )
 }
 

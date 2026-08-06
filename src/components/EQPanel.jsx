@@ -7,6 +7,8 @@ import { EQ_BANDS } from '../audio/dsp'
 import { I } from './icons'
 
 const STAGES = [
+  ['HI-BAND REGEN', 'rebuilds the 15–21 kHz octave lossy cuts (SBR-class)'],
+  ['VIRTUAL SUB', 'bass harmonics small speakers can actually play'],
   ['SPECTRAL EXCITER', 'HF harmonic reconstruction'],
   ['M/S SOUNDSTAGE', 'width + convolution room pad'],
   ['TUBE WARMTH', 'analog-style soft-clip drive'],
@@ -15,7 +17,10 @@ const STAGES = [
 
 /** Full panel content (used by desktop drawer AND mobile sheet). */
 export function EQPanelContent() {
-  const { enhanceOn, setEnhance, normalizeOn, setNormalize, normDb } = usePlayer()
+  const {
+    enhanceOn, setEnhance, normalizeOn, setNormalize, normDb,
+    restoreOn, setRestore, restAir, setRestAir, restSub, setRestSub, transport,
+  } = usePlayer()
   const { mode, setMode, bench, tier } = useQuality()
   const [gains, setGains] = useState(() => (engine.ready ? engine.getBandValues() : new Array(EQ_BANDS.length).fill(0)))
 
@@ -74,6 +79,45 @@ export function EQPanelContent() {
         />
       </div>
 
+      {/* RESTORE engine — honest regeneration, clearly labeled as not true lossless */}
+      <div className="rounded-2xl border border-acc/25 bg-black/30 p-4">
+        <div className="mb-1 flex items-center justify-between">
+          <span className="text-[9px] font-semibold tracking-[0.2em] text-acc/90">RESTORE ENGINE</span>
+          <button
+            onClick={() => setRestore(!restoreOn)}
+            className={`relative h-4 w-7 rounded-full transition-colors ${restoreOn ? 'bg-acc' : 'bg-white/15'}`}
+          >
+            <motion.span
+              layout
+              transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+              className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${restoreOn ? 'right-0.5' : 'left-0.5'}`}
+            />
+          </button>
+        </div>
+        <p className="mb-3 text-[9px] leading-relaxed text-white/35">
+          Psychoacoustic regeneration — synthesizes what lossy compression deletes.
+          Honest DSP, <span className="text-white/55">not "AI", not true lossless</span>.
+        </p>
+        <RestoreSlider
+          label="AIR REGEN"
+          hint="rebuilds the 15–21 kHz octave"
+          value={restAir}
+          disabled={!restoreOn}
+          onChange={setRestAir}
+        />
+        <RestoreSlider
+          label="SUB BASS"
+          hint="harmonics small speakers can play"
+          value={restSub}
+          disabled={!restoreOn}
+          onChange={setRestSub}
+        />
+        <div className="mt-1 text-[8.5px] tracking-wider text-white/25">
+          ACTIVE ON DSP · LOSSLESS TRANSPORTS
+          {transport === 'direct' && <span className="text-amber-300/80"> — current stream is DIRECT (no CORS), restore bypassed</span>}
+        </div>
+      </div>
+
       <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
         <div className="mb-2.5 flex items-center justify-between">
           <span className="text-[9px] tracking-[0.2em] text-white/30">RENDER CLARITY</span>
@@ -123,6 +167,26 @@ export function EQPanelContent() {
           </motion.div>
         ))}
       </div>
+    </div>
+  )
+}
+
+function RestoreSlider({ label, hint, value, disabled, onChange }) {
+  return (
+    <div className={`mb-2.5 ${disabled ? 'pointer-events-none opacity-35' : ''}`}>
+      <div className="mb-1 flex items-baseline justify-between">
+        <span className="text-[9px] font-semibold tracking-[0.18em] text-white/70">{label}</span>
+        <span className="text-[8.5px] text-white/30">{hint} · {Math.round(value * 100)}%</span>
+      </div>
+      <input
+        type="range"
+        className="hslider w-full"
+        min={0}
+        max={1}
+        step={0.01}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+      />
     </div>
   )
 }

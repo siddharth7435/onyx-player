@@ -1,7 +1,7 @@
 {
   "name": "onyx-player",
   "productName": "ONYX",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "description": "Free, open-source, zero-account desktop music deck for Hindi, Phonk & Lofi. Streams audio via yt-dlp through a real-time hi-fi enhancement engine with a 3D rhythm visualizer.",
   "license": "MIT",
   "private": true,
@@ -16,10 +16,9 @@
     "dist": "npm run build && electron-builder --win portable",
     "dist:nsis": "npm run build && electron-builder --win nsis",
     "dist:all": "npm run build && electron-builder --win",
-    "pack:web": "npm run build && node scripts/pack-dist.mjs",
     "cap:add": "cap add android",
     "cap:sync": "npm run build && cap sync android",
-    "apk": "npm run cap:sync && cd android && gradlew assembleRelease"
+    "apk": "npm run build && npx cap sync android && cd android && gradlew assembleDebug"
   },
   "dependencies": {
     "@capacitor/core": "^6.2.0",
@@ -29,7 +28,8 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.169.0",
-    "zustand": "^4.5.5"
+    "zustand": "^4.5.5",
+    "capacitor-onyx-ytextractor": "file:capacitor-plugin-onyx-ytextractor"
   },
   "devDependencies": {
     "@capacitor/android": "^6.2.0",

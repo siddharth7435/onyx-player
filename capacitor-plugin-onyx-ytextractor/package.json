@@ -1,0 +1,12 @@
+{
+  "name": "capacitor-onyx-ytextractor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ONYX native on-device stream extractor (NewPipe Extractor engine) for the Android build.",
+  "main": "src/index.js",
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  }
+}

@@ -19,9 +19,10 @@
  *               seek anywhere, true full-file ReplayGain analysis
  */
 import {
-  EQ_BANDS, ENHANCE, ENHANCE_OFF,
+  EQ_BANDS, ENHANCE, ENHANCE_OFF, RESTORE_MAX, RESTORE_DEFAULT,
   makeIdentityCurve, makeDistortionCurve, makeExciterCurve,
   makeSoftCeilingCurve, genImpulseResponse,
+  makeRectifierCurve, makeSubCurve,
 } from './dsp'
 import { computeReplayGainDb, RollingLoudness } from './normalize'
 
@@ -43,6 +44,9 @@ export class AudioEngine {
     this.transport = null // 'dsp' | 'direct' | 'buffer'
     this.enhanceOn = true
     this.normalizeOn = true
+    this.restoreOn = true
+    this.restAir = RESTORE_DEFAULT.air
+    this.restSub = RESTORE_DEFAULT.sub
     this.volume = 0.85
     this.onEnded = null
     this.onNearEnd = null      // → store primes the next track
@@ -143,10 +147,62 @@ export class AudioEngine {
     this.revGain = ctx.createGain(); this.revGain.gain.value = ENHANCE.reverb
     this.busPre.connect(this.convolver); this.convolver.connect(this.revGain)
 
+    /* RESTORE — stage 1: harmonic hi-band regen (SBR-class, honest DSP).
+     * Lossy codecs low-pass the top octave (≈15.5 kHz @128 kbps). We rectify
+     * the surviving 7.5–10.5 kHz band so its energy doubles into 15–21 kHz,
+     * band-limit the result, compress it smooth and blend it low. */
+    this.rgInHP = ctx.createBiquadFilter()
+    this.rgInHP.type = 'highpass'; this.rgInHP.frequency.value = 7500; this.rgInHP.Q.value = 0.5
+    this.rgInLP = ctx.createBiquadFilter()
+    this.rgInLP.type = 'lowpass'; this.rgInLP.frequency.value = 10500; this.rgInLP.Q.value = 0.5
+    this.rgRect = ctx.createWaveShaper()
+    this.rgRect.curve = makeRectifierCurve(); this.rgRect.oversample = '2x'
+    this.rgOutHP = ctx.createBiquadFilter()
+    this.rgOutHP.type = 'highpass'; this.rgOutHP.frequency.value = 14500; this.rgOutHP.Q.value = 0.7
+    this.rgOutLP = ctx.createBiquadFilter()
+    this.rgOutLP.type = 'lowpass'; this.rgOutLP.frequency.value = 19500; this.rgOutLP.Q.value = 0.7
+    this.rgComp = ctx.createDynamicsCompressor()
+    this.rgComp.threshold.value = -34; this.rgComp.knee.value = 18
+    this.rgComp.ratio.value = 6; this.rgComp.attack.value = 0.002; this.rgComp.release.value = 0.14
+    this.rgGain = ctx.createGain()
+    this.rgGain.gain.value = this.restoreOn ? this.restAir * RESTORE_MAX.air : 0
+    this.busPre.connect(this.rgInHP)
+    this.rgInHP.connect(this.rgInLP)
+    this.rgInLP.connect(this.rgRect)
+    this.rgRect.connect(this.rgOutHP)
+    this.rgOutHP.connect(this.rgOutLP)
+    this.rgOutLP.connect(this.rgComp)
+    this.rgComp.connect(this.rgGain)
+
+    /* RESTORE — stage 2: virtual sub-bass (psychoacoustic, for small drivers).
+     * Phones can't reproduce 30–90 Hz; we synthesize its 2nd–4th harmonics
+     * into 110–420 Hz where the driver CAN play, so the sub is perceived. */
+    this.sbInLP = ctx.createBiquadFilter()
+    this.sbInLP.type = 'lowpass'; this.sbInLP.frequency.value = 90; this.sbInLP.Q.value = 0.7
+    this.sbShaper = ctx.createWaveShaper()
+    this.sbShaper.curve = makeSubCurve(); this.sbShaper.oversample = '2x'
+    this.sbOutHP = ctx.createBiquadFilter()
+    this.sbOutHP.type = 'highpass'; this.sbOutHP.frequency.value = 110; this.sbOutHP.Q.value = 0.7
+    this.sbOutLP = ctx.createBiquadFilter()
+    this.sbOutLP.type = 'lowpass'; this.sbOutLP.frequency.value = 420; this.sbOutLP.Q.value = 0.5
+    this.sbComp = ctx.createDynamicsCompressor()
+    this.sbComp.threshold.value = -30; this.sbComp.knee.value = 16
+    this.sbComp.ratio.value = 5; this.sbComp.attack.value = 0.003; this.sbComp.release.value = 0.18
+    this.sbGain = ctx.createGain()
+    this.sbGain.gain.value = this.restoreOn ? this.restSub * RESTORE_MAX.sub : 0
+    this.busPre.connect(this.sbInLP)
+    this.sbInLP.connect(this.sbShaper)
+    this.sbShaper.connect(this.sbOutHP)
+    this.sbOutHP.connect(this.sbOutLP)
+    this.sbOutLP.connect(this.sbComp)
+    this.sbComp.connect(this.sbGain)
+
     this.busPost = ctx.createGain()
     this.busPre.connect(this.busPost)
     this.excGain.connect(this.busPost)
     this.revGain.connect(this.busPost)
+    this.rgGain.connect(this.busPost)
+    this.sbGain.connect(this.busPost)
 
     /* output conditioning */
     this.comp = ctx.createDynamicsCompressor()
@@ -492,6 +548,27 @@ export class AudioEngine {
     if (!this.ctx) return
     if (!on) this._rampGain(this.normGain.gain, 1, 0.6)
     else this._norm.reset()
+  }
+
+  /* RESTORE engine controls — safe to call before the context exists
+   * (they just record intent; _buildChain reads these fields at build time). */
+  setRestore(on) {
+    this.restoreOn = !!on
+    if (!this.ctx) return
+    this._rampGain(this.rgGain.gain, this.restoreOn ? this.restAir * RESTORE_MAX.air : 0)
+    this._rampGain(this.sbGain.gain, this.restoreOn ? this.restSub * RESTORE_MAX.sub : 0)
+  }
+  setRestoreAir(v) {
+    this.restAir = Math.min(1, Math.max(0, Number(v) || 0))
+    if (this.ctx && this.restoreOn) this._rampGain(this.rgGain.gain, this.restAir * RESTORE_MAX.air, 0.15)
+  }
+  setRestoreSub(v) {
+    this.restSub = Math.min(1, Math.max(0, Number(v) || 0))
+    if (this.ctx && this.restoreOn) this._rampGain(this.sbGain.gain, this.restSub * RESTORE_MAX.sub, 0.15)
+  }
+  setRestoreMix(air, sub) {
+    this.setRestoreAir(air)
+    this.setRestoreSub(sub)
   }
 
   getNormDb() { return this._normDb }

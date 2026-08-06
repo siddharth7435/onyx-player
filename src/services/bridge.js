@@ -1,12 +1,18 @@
 /**
- * Unified backend bridge: Electron's preload (window.onyx) when available,
- * otherwise the browser Piped fallback. Every consumer imports this — never
- * window.onyx directly.
+ * Unified backend bridge:
+ *   Electron  → window.onyx (local yt-dlp on the user's PC)
+ *   Android   → nativeBridge (NewPipe Extractor engine on the phone,
+ *               with automatic web-ladder fallback)
+ *   Browser   → webBridge (public instances + mirror ladder)
+ * Every consumer imports this — never window.onyx directly.
  */
 import { webBridge } from './webBridge'
+import { nativeBridge, isNative } from './nativeBridge'
 
 export function bridge() {
-  return typeof window !== 'undefined' && window.onyx ? window.onyx : webBridge
+  if (typeof window !== 'undefined' && window.onyx) return window.onyx
+  if (isNative()) return nativeBridge
+  return webBridge
 }
 
 export function isDesktop() {

@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-00e5ff?style=flat-square" alt="MIT" />
-  <img src="https://img.shields.io/badge/platforms-Web%20·%20Windows%20·%20Android-ff2ed7?style=flat-square" alt="platforms" />
+  <img src="https://img.shields.io/badge/platforms-Windows%20·%20Android-ff2ed7?style=flat-square" alt="platforms" />
   <img src="https://img.shields.io/badge/audio-gapless%20·%20lossless%20·%2032--bit%20DSP-ffb454?style=flat-square" alt="audio" />
   <img src="https://img.shields.io/badge/telemetry-none-brightgreen?style=flat-square" alt="no telemetry" />
 </p>
@@ -46,9 +46,17 @@
 - **Dynamic clarity scaling** — *Ultra / Balanced / Saver / Off* tiers, plus a live FPS watchdog that steps quality **down** mid-session rather than dropping your beat
 
 **📱 Everywhere, beautifully**
-- **Web** — static `dist` bundle, deployable anywhere
 - **Windows** — single portable `.exe` or NSIS installer via Electron
-- **Android** — `.apk` via Capacitor from the same codebase
+- **Android** — `.apk` via Capacitor from the same codebase, with a **native on-device extractor**: the APK embeds the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) engine (see `capacitor-plugin-onyx-ytextractor/`), so the phone itself resolves streams directly — no public relay servers, no rate-limit waves. If the native engine ever hiccups, it silently falls back to the web resolver ladder
+
+### How each platform reaches the music
+
+| Platform | Stream resolution | Reliability |
+| --- | --- | --- |
+| **Windows desktop** | yt-dlp runs **on your PC**, self-updates every launch | Rock solid, 24/7 |
+| **Android APK** | NewPipe Extractor runs **on your phone** (pinned version in `capacitor-plugin-onyx-ytextractor/android/build.gradle` — bump + rebuild if YouTube breaks it) | Rock solid; needs an APK rebuild when YouTube changes internals |
+
+> **Why not Play Store / Chrome Web Store?** On-device extraction violates YouTube's ToS, so stores remove such apps. ONYX ships via GitHub Releases and sideloading — free forever, zero accounts.
 - Mobile: collapsible bottom sheet, swipe-to-skip, thumb-first targets, safe-area aware
 
 **🔒 Privacy** — no accounts, no logins, no analytics, no update pings. Lyrics caches and recent searches live in *your* localStorage only.
@@ -155,11 +163,10 @@ Every tagged push (`v*.*.*`) triggers the release pipeline and **automatically a
 |---|---|---|
 | `onyx-setup.exe` | Windows | NSIS one-click installer (Electron + bundled yt-dlp) |
 | `onyx-android.apk` | Android | Debug-signed package (installs directly; add keystore secrets for release signing) |
-| `dist.zip` | Web | Static bundle — unzip onto any static host (GitHub Pages/Netlify/VPS) |
 
 Grab them from **[Releases](../../releases)**. Manual builds work too — see commands above.
 
-📘 **New to GitHub?** Follow the beginner-proof **[PUBLISHING.md](PUBLISHING.md)** — repo setup, one-tag cloud releases, and a free GitHub Pages site in ~20 minutes.
+📘 **New to GitHub?** Follow the beginner-proof **[PUBLISHING.md](PUBLISHING.md)** — repo setup and one-tag cloud releases that auto-build your `.exe` + `.apk` in ~20 minutes.
 
 **Platform matrix (honest):** the full DSP chain + visualizer always works on **Windows/Electron** and with **local files everywhere**. In browsers, ONYX searches and streams via keyless public Piped instances (with instance failover); when a CDN refuses CORS access to its audio, the engine detects it and falls back to pristine direct playback (still gapless), re-engaging DSP automatically when the route permits.
 

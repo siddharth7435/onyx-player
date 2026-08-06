@@ -43,10 +43,12 @@ export class AudioEngine {
     this.playing = false
     this.transport = null // 'dsp' | 'direct' | 'buffer'
     this.enhanceOn = true
-    this.normalizeOn = true
+    this.normalizeOn = false // spec: dynamics preserved by default (peak-glue only)
     this.restoreOn = true
     this.restAir = RESTORE_DEFAULT.air
     this.restSub = RESTORE_DEFAULT.sub
+    this.spatialMode = 'off' // 'off' | 'binaural' | 'crossfeed' | 'discrete'
+    this.spatialAmount = 0.6
     this.volume = 0.85
     this.onEnded = null
     this.onNearEnd = null      // → store primes the next track
@@ -204,6 +206,65 @@ export class AudioEngine {
     this.rgGain.connect(this.busPost)
     this.sbGain.connect(this.busPost)
 
+    /* ================= SPATIAL — honest object-based upmix =================
+     * M/S ambience extraction (PLII/Neural:X class — NOT licensed Dolby
+     * Atmos): the stereo field decomposes into psychoacoustic "objects" —
+     *   MID  (L+R — vocals/lead, anchored front)
+     *   REAR (L−R ambience, 12 ms delay + HF damp — precedence pulls it back)
+     *   TOP  (L−R above 6.6 kHz — air/height cue)
+     * …rendered three honest ways:
+     *   binaural  — true HRTF convolution (PannerNode) for headphones
+     *   crossfeed — room-like channel bleed + object beds for 2 speakers
+     *   discrete  — mapped onto real channels when the OS exposes > 2
+     * Mono-fold safe: rear/top derive from the side channel, cancelling on
+     * mono exactly like commercial upmixers. Native nodes only ≈ 0 lag. */
+    this.objMid = ctx.createGain(); this.objMid.gain.value = 0.5
+    this._midSum.connect(this.objMid)
+
+    this.objRearDelay = ctx.createDelay(0.05); this.objRearDelay.delayTime.value = 0.012
+    this.objRearLP = ctx.createBiquadFilter()
+    this.objRearLP.type = 'lowpass'; this.objRearLP.frequency.value = 5800; this.objRearLP.Q.value = 0.6
+    this._sideSum.connect(this.objRearDelay); this.objRearDelay.connect(this.objRearLP)
+
+    this.objTopHP = ctx.createBiquadFilter()
+    this.objTopHP.type = 'highpass'; this.objTopHP.frequency.value = 6600; this.objTopHP.Q.value = 0.7
+    this._sideSum.connect(this.objTopHP)
+
+    this.spatialSink = ctx.createGain()
+    this.spatialSink.connect(this.busPost)
+
+    const mkChain = (src, ...nodes) => { let prev = src; for (const n of nodes) { prev.connect(n); prev = n } return prev }
+    const mkHrtf = (x, y, z) => {
+      const p = ctx.createPanner()
+      p.panningModel = 'HRTF'
+      p.distanceModel = 'inverse'; p.refDistance = 1
+      p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z
+      return p
+    }
+    const mkPan = (v) => { const n = ctx.createStereoPanner(); n.pan.value = v; return n }
+
+    // tail 1 — binaural (headphones): genuine HRTF convolution per object
+    this.binMidIn = ctx.createGain(); this.binMidPan = mkHrtf(0, 0, -1.8)
+    mkChain(this.objMid, this.binMidIn, this.binMidPan, this.spatialSink)
+    this.binRearIn = ctx.createGain(); this.binRearPan = mkHrtf(0, 0.25, 2.2)
+    mkChain(this.objRearLP, this.binRearIn, this.binRearPan, this.spatialSink)
+    this.binTopIn = ctx.createGain(); this.binTopPan = mkHrtf(0, 2.2, -0.4)
+    mkChain(this.objTopHP, this.binTopIn, this.binTopPan, this.spatialSink)
+
+    // tail 2 — crossfeed (two physical speakers)
+    this.cfMidIn = ctx.createGain(); mkChain(this.objMid, this.cfMidIn, mkPan(0), this.spatialSink)
+    this.cfRearIn = ctx.createGain(); mkChain(this.objRearLP, this.cfRearIn, mkPan(0), this.spatialSink)
+    this.cfTopIn = ctx.createGain(); mkChain(this.objTopHP, this.cfTopIn, mkPan(0), this.spatialSink)
+    // main-channel room bleed: 0.35 ms delay, 780 Hz lowpass, into the opposite side
+    this.cfSplit = ctx.createChannelSplitter(2)
+    this.busPre.connect(this.cfSplit)
+    this.cfXL = this._mkCrossfeed(ctx)
+    this.cfXR = this._mkCrossfeed(ctx)
+    this.cfSplit.connect(this.cfXL.first, 0)
+    this.cfSplit.connect(this.cfXR.first, 1)
+    mkChain(this.cfXL.last, mkPan(1), this.spatialSink)
+    mkChain(this.cfXR.last, mkPan(-1), this.spatialSink)
+
     /* output conditioning — a TRUE peak-glue, not a constant leveler:
      * threshold −9 dB + ratio 2 means modern loud masters pass essentially
      * untouched; only genuine peaks get rounded. (This was the "some songs
@@ -226,6 +287,109 @@ export class AudioEngine {
     this.master.connect(this.normGain)
     this.normGain.connect(this.analyser)
     this.analyser.connect(ctx.destination)
+
+    /* ——— discrete multichannel tail (built only when the device reports
+     * more than 2 channels — e.g. a 5.1/7.1 AVR over HDMI). Maps the honest
+     * M/S objects onto physical channels (VBAP-style fixed weighting):
+     *   0/1 front L·R (main) · 2 centre (mid) · 3 LFE (mid ≤110 Hz)
+     *   4/5 rear (ambience) · 6/7 side/top (height band, when ≥ 8 ch)    ——— */
+    this._mcConnected = false
+    this._mcReady = false
+    this.mcChannelCount = ctx.destination.maxChannelCount || 2
+    if (this.mcChannelCount > 2) {
+      const n = Math.min(8, this.mcChannelCount)
+      this._mcMerger = ctx.createChannelMerger(n)
+      this._mcIn = ctx.createChannelSplitter(2)
+      const mcG = (v) => { const g = ctx.createGain(); g.gain.value = 0; return g }
+      this.mcGains = {}
+      const mergeInto = (node, chans, key) => {
+        const g = mcG(0)
+        node.connect(g)
+        for (const c of chans) if (c < n) g.connect(this._mcMerger, 0, c)
+        this.mcGains[key] = g
+      }
+      mergeInto(this.objMid, [2], 'mid')
+      this.mcLfeLP = ctx.createBiquadFilter()
+      this.mcLfeLP.type = 'lowpass'; this.mcLfeLP.frequency.value = 110; this.mcLfeLP.Q.value = 0.7
+      this.objMid.connect(this.mcLfeLP)
+      mergeInto(this.mcLfeLP, [3], 'lfe')
+      mergeInto(this.objRearLP, [4, 5], 'rear')
+      if (n >= 8) mergeInto(this.objTopHP, [6, 7], 'top')
+      this._mcReady = true
+    }
+
+    this._applySpatial()
+  }
+
+  /** One crossfeed branch: input gain-start → 0.35 ms delay → 780 Hz LP → level. */
+  _mkCrossfeed(ctx) {
+    const first = ctx.createDelay(0.005)
+    first.delayTime.value = 0.00035
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'; lp.frequency.value = 780; lp.Q.value = 0.6
+    const last = ctx.createGain()
+    last.gain.value = 0
+    first.connect(lp); lp.connect(last)
+    return { first, last }
+  }
+
+  /* ===================== spatial runtime control ===================== */
+
+  _applySpatial() {
+    if (!this.ctx) return
+    const m = this.spatialMode
+    const a = this.spatialAmount
+    const set = (p, v) => this._rampGain(p, v, 0.3)
+    set(this.binMidIn.gain, m === 'binaural' ? 0.5 * a : 0)
+    set(this.binRearIn.gain, m === 'binaural' ? 0.85 * a : 0)
+    set(this.binTopIn.gain, m === 'binaural' ? 0.6 * a : 0)
+    set(this.cfMidIn.gain, m === 'crossfeed' ? 0.42 * a : 0)
+    set(this.cfRearIn.gain, m === 'crossfeed' ? 0.6 * a : 0)
+    set(this.cfTopIn.gain, m === 'crossfeed' ? 0.35 * a : 0)
+    set(this.cfXL.last.gain, m === 'crossfeed' ? 0.33 : 0)
+    set(this.cfXR.last.gain, m === 'crossfeed' ? 0.33 : 0)
+
+    const discrete = m === 'discrete' && this._mcReady
+    if (this._mcReady && this.mcGains) {
+      set(this.mcGains.mid.gain, discrete ? 0.4 * a : 0)
+      set(this.mcGains.lfe.gain, discrete ? 0.35 * a : 0)
+      set(this.mcGains.rear.gain, discrete ? 0.5 * a : 0)
+      if (this.mcGains.top) set(this.mcGains.top.gain, discrete ? 0.35 * a : 0)
+    }
+    if (discrete && !this._mcConnected) {
+      try { this.analyser.disconnect(this.ctx.destination) } catch { /* not yet linked */ }
+      this.analyser.connect(this._mcIn)
+      this._mcIn.connect(this._mcMerger, 0, 0)
+      this._mcIn.connect(this._mcMerger, 1, 1)
+      this._mcMerger.connect(this.ctx.destination)
+      this._mcConnected = true
+    } else if (!discrete && this._mcConnected) {
+      try { this.analyser.disconnect(this._mcIn) } catch { }
+      try { this._mcMerger.disconnect(this.ctx.destination) } catch { }
+      this._mcConnected = false
+      try { this.analyser.connect(this.ctx.destination) } catch { /* already linked */ }
+    }
+  }
+
+  setSpatialMode(mode) {
+    if (!['off', 'binaural', 'crossfeed', 'discrete'].includes(mode)) return
+    if (mode === 'discrete' && this.ctx && !this._mcReady) mode = 'off' // device is 2.0 — honest refusal
+    this.spatialMode = mode
+    this._applySpatial()
+  }
+
+  setSpatialAmount(v) {
+    this.spatialAmount = Math.min(1, Math.max(0, Number(v) || 0))
+    this._applySpatial()
+  }
+
+  getSpatialInfo() {
+    return {
+      mode: this.spatialMode,
+      amount: this.spatialAmount,
+      maxChannels: this.ctx ? this.ctx.destination.maxChannelCount || 2 : 2,
+      discreteAvailable: this.ctx ? !!this._mcReady : false,
+    }
   }
 
   _buildDeck(i) {

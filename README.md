@@ -43,6 +43,8 @@
 **🌌 Adaptive 3D Visualizer (React Three Fiber)**
 - Simplex-displaced audio orb, vinyl ring platter, particle shell, bloom — the same Vite-powered scene on every platform
 - **Glitch-free 3D stage** — the particle orb picks exactly one per-device configuration at load (cores + memory heuristic) and never switches: no watchdog, no mid-playback remounts, no visual bugs
+- **SPATIAL engine** — honest object-based upmix (PLII/Neural:X class): the stereo field decomposes into centre / rear-ambience / height-air objects, then renders for your actual hardware — true **HRTF binaural** for headphones, **crossfeed** room-bleed for speakers, and **discrete multichannel mapping** when the device reports >2 channels. Not licensed Dolby Atmos — it says so in the app
+- **Dynamics preserved by default** — loudness normalization ships OFF (peak-glue ceiling only); flip NORMALIZE on if you want one volume everywhere
 - **Video corner** — a muted, embedded YouTube visual for the current track in a PiP-style glass corner (sound always through the ONYX engine; labels that block embedding show YouTube's own card)
 - **Lyrics that actually land** — every lookup is cleaned (channel suffixes, "(Official Video)", "Artist - Song" splits, feature tags) and tried against two free catalogs (LRCLIB synced + lyrics.ovh), with progressive tail-trims like "Tum Hi Ho Aashiqui 2 → Tum Hi Ho". ONYX never invents lyrics
 

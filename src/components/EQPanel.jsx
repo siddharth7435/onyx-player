@@ -6,12 +6,13 @@ import { EQ_BANDS } from '../audio/dsp'
 import { I } from './icons'
 
 const STAGES = [
+  ['SPATIAL OBJECTS', 'M/S ambience extraction → HRTF / crossfeed / discrete'],
   ['HI-BAND REGEN', 'rebuilds the 15–21 kHz octave lossy cuts (SBR-class)'],
   ['VIRTUAL SUB', 'bass harmonics small speakers can actually play'],
   ['SPECTRAL EXCITER', 'HF harmonic reconstruction'],
   ['M/S SOUNDSTAGE', 'width + convolution room pad'],
   ['TUBE WARMTH', 'analog-style soft-clip drive'],
-  ['LOUDNESS LEVEL', 'ReplayGain-style normalization'],
+  ['LOUDNESS LEVEL', 'off by default — dynamics preserved'],
 ]
 
 /** Full panel content (used by desktop drawer AND mobile sheet). */
@@ -19,8 +20,11 @@ export function EQPanelContent() {
   const {
     enhanceOn, setEnhance, normalizeOn, setNormalize, normDb,
     restoreOn, setRestore, restAir, setRestAir, restSub, setRestSub, transport,
+    spatialMode, setSpatialMode, spatialAmount, setSpatialAmount,
   } = usePlayer()
   const [gains, setGains] = useState(() => (engine.ready ? engine.getBandValues() : new Array(EQ_BANDS.length).fill(0)))
+  // Probed on open (post-gesture → AudioContext exists most of the time).
+  const [spInfo] = useState(() => { try { engine.ensure(); return engine.getSpatialInfo() } catch { return { maxChannels: 2, discreteAvailable: false } } })
 
   const setBand = (i, v) => {
     const db = parseFloat(v)
@@ -77,6 +81,43 @@ export function EQPanelContent() {
         />
       </div>
 
+      {/* SPATIAL — honest object-based upmix */}
+      <div className="rounded-2xl border border-acc/25 bg-black/30 p-4">
+        <div className="mb-1 flex items-center justify-between">
+          <span className="text-[9px] font-semibold tracking-[0.2em] text-acc/90">SPATIAL</span>
+          <span className="text-[8.5px] tracking-wider text-white/25">
+            DEVICE: {spInfo.maxChannels}.0 {spInfo.discreteAvailable ? '· MULTICHANNEL ✓' : ''}
+          </span>
+        </div>
+        <p className="mb-3 text-[9px] leading-relaxed text-white/35">
+          M/S object upmix → true 3D field. <span className="text-white/55">Honest DSP — not licensed Dolby Atmos.</span>
+        </p>
+        <div className="mb-3 grid grid-cols-2 gap-1.5">
+          {[
+            ['off', 'OFF', 'plain stereo'],
+            ['binaural', 'HEADPHONES', 'HRTF binaural — objects around & above you'],
+            ['crossfeed', 'SPEAKERS', 'room-like bleed past the cabinets'],
+            ...(spInfo.discreteAvailable ? [['discrete', `DISCRETE ${spInfo.maxChannels}.0`, 'objects mapped to real channels']] : []),
+          ].map(([id, label, hint]) => (
+            <button
+              key={id}
+              onClick={() => setSpatialMode(id)}
+              className={`rounded-xl border px-2.5 py-2 text-left transition-all ${
+                spatialMode === id ? 'border-acc/70 bg-white/[0.06] shadow-acc' : 'border-white/10 bg-white/[0.02] hover:border-white/25'
+              }`}
+            >
+              <div className={`text-[9px] font-bold tracking-[0.16em] ${spatialMode === id ? 'text-acc' : 'text-white/70'}`}>{label}</div>
+              <div className="mt-0.5 text-[8.5px] leading-snug text-white/30">{hint}</div>
+            </button>
+          ))}
+        </div>
+        <RestoreSlider label="DEPTH" hint="object blend into the mix" value={spatialAmount} disabled={spatialMode === 'off'} onChange={setSpatialAmount} />
+        <div className="text-[8.5px] leading-relaxed text-white/25">
+          Soundbars & TVs: use SPEAKERS — no app can see inside a soundbar's drivers, but these
+          virtual cues survive on the bar. Centre/rear/height objects cancel safely on mono.
+        </div>
+      </div>
+
       {/* RESTORE engine — honest regeneration, clearly labeled as not true lossless */}
       <div className="rounded-2xl border border-acc/25 bg-black/30 p-4">
         <div className="mb-1 flex items-center justify-between">
@@ -125,7 +166,7 @@ export function EQPanelContent() {
             transition={{ delay: 0.05 * i }}
             className="flex items-center gap-3 rounded-xl border border-white/5 bg-white/[0.03] px-3 py-2.5"
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${i === 5 && !normalizeOn ? 'bg-white/20' : 'bg-acc shadow-acc'}`} />
+            <span className={`h-1.5 w-1.5 rounded-full ${i === 6 && !normalizeOn ? 'bg-white/20' : 'bg-acc shadow-acc'}`} />
             <div>
               <div className="text-[10px] font-semibold tracking-[0.18em] text-white/80">{name}</div>
               <div className="text-[9px] text-white/35">{sub}</div>

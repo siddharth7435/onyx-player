@@ -44,10 +44,12 @@ export const usePlayer = create((set, get) => ({
   lyricsOpen: false,
   videoOpen: false, // muted YouTube visual corner for the current track
   enhanceOn: true,
-  normalizeOn: true,
   restoreOn: storage.get('restore.on', true),
   restAir: storage.get('restore.air', 0.55),
   restSub: storage.get('restore.sub', 0.5),
+  normalizeOn: false, // dynamics preserved by default (spec: normalize = FALSE)
+  spatialMode: storage.get('spatial.mode', 'off'),
+  spatialAmount: storage.get('spatial.amt', 0.6),
   error: null,
 
   setQuery: (query) => set({ query }),
@@ -232,6 +234,13 @@ export const usePlayer = create((set, get) => ({
   setNormalize: (on) => { engine.setNormalize(on); set({ normalizeOn: on }) },
 
   setRestore: (on) => { storage.set('restore.on', on); engine.setRestore(on); set({ restoreOn: on }) },
+  setSpatialMode: (mode) => { storage.set('spatial.mode', mode); engine.setSpatialMode(mode); set({ spatialMode: mode }) },
+  setSpatialAmount: (v) => {
+    const x = Math.min(1, Math.max(0, Number(v) || 0))
+    storage.set('spatial.amt', x)
+    engine.setSpatialAmount(x)
+    set({ spatialAmount: x })
+  },
   setRestAir: (v) => {
     const x = Math.min(1, Math.max(0, Number(v) || 0))
     storage.set('restore.air', x)

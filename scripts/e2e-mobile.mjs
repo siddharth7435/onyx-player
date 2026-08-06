@@ -47,12 +47,26 @@ await page.evaluate(() => {
 })
 await page.waitForTimeout(6000)
 
-// RESTORE engine calls must not throw — graph rewiring under live playback.
+// RESTORE + SPATIAL engine calls must not throw — graph rewiring under live playback.
 await page.evaluate(() => {
   const e = window.__onyxEngine
   e.setRestore(true); e.setRestoreMix(0.8, 0.7); e.setBand(6, 3); e.setEnhance(true)
+  e.setSpatialMode('binaural'); e.setSpatialAmount(0.8)
 })
-await page.waitForTimeout(800)
+await page.waitForTimeout(600)
+await page.evaluate(() => {
+  const e = window.__onyxEngine
+  e.setSpatialMode('crossfeed')
+})
+await page.waitForTimeout(600)
+const sp = await page.evaluate(() => {
+  const e = window.__onyxEngine
+  const info = e.getSpatialInfo()
+  return { mode: info.mode, maxCh: info.maxChannels, binMid: e.binMidIn?.gain?.value?.toFixed(2), cfMid: e.cfMidIn?.gain?.value?.toFixed(2) }
+})
+console.log('SPATIAL:', JSON.stringify(sp))
+await page.evaluate(() => window.__onyxEngine.setSpatialMode('off'))
+await page.waitForTimeout(400)
 const st = await page.evaluate(() => {
   const s = window.__onyxStore.getState()
   const e = window.__onyxEngine

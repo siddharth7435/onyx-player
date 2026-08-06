@@ -41,6 +41,9 @@ export default function App() {
     engine.setRestore(s.restoreOn)
     engine.setRestoreAir(s.restAir)
     engine.setRestoreSub(s.restSub)
+    engine.setSpatialMode(s.spatialMode)
+    engine.setSpatialAmount(s.spatialAmount)
+    engine.setNormalize(s.normalizeOn)
   }, [])
 
   /* Global shortcuts. */

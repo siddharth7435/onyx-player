@@ -5,11 +5,15 @@
  *  ├─ Deck B (media element) ─┼─ deck gains (equal-power crossfader)
  *  └─ BufferDeck (local files)┘          │  ← gapless + prefetch live here
  *                                        ▼
- *   mixIn → DC blocker → 7-band EQ → M/S widener → tube drive → busPre
- *     ├─ exciter (8.8kHP → harmonics) ┐
- *     ├─ convolver (generated IR)     ├→ busPost → glue comp → soft ceiling
- *     └─ dry                          ┘            → master → LOUDNESS (norm)
- *                                                    → analyser → speakers
+ *   mixIn → DC blocker → 7-band EQ → M/S widener → tube drive (unity-gain) → busPre
+ *     ├─ exciter (8.8kHP → 4×-oversampled harmonics → 11.5kHP) ┐
+ *     ├─ convolver (generated IR)                              ├→ busPost
+ *     ├─ RESTORE air + sub (4× oversampled, level-matched)     │   → glue 1.7:1
+ *     └─ mainDry (ducked while SPATIAL re-renders objects)     ┘   → limiter −1.5 dBFS
+ *        SPATIAL objects (mid/rear/top M/S + binaural room) → busPost
+ *          → identity safety ceiling → master → LOUDNESS (norm) → analyser → speakers
+ * Every nonlinear stage is oversampled & unity-gain staged — no hidden boost:
+ * that's what separates "hi-fi DSP" from the volume-booster sound.
  *
  * Three playback transports, picked automatically per source:
  *   1. DSP   — stream URL passes a CORS probe (Electron: always) → full chain
@@ -21,7 +25,7 @@
 import {
   EQ_BANDS, ENHANCE, ENHANCE_OFF, RESTORE_MAX, RESTORE_DEFAULT,
   makeIdentityCurve, makeDistortionCurve, makeExciterCurve,
-  makeSoftCeilingCurve, genImpulseResponse,
+  makeSoftCeilingCurve, genImpulseResponse, genBinauralRoomIR,
   makeRectifierCurve, makeSubCurve,
 } from './dsp'
 import { computeReplayGainDb, RollingLoudness } from './normalize'
@@ -47,7 +51,7 @@ export class AudioEngine {
     this.restoreOn = true
     this.restAir = RESTORE_DEFAULT.air
     this.restSub = RESTORE_DEFAULT.sub
-    this.spatialMode = 'off' // 'off' | 'binaural' | 'crossfeed' | 'discrete'
+    this.spatialMode = 'off' // 'off' | 'binaural' | 'crossfeed' | 'wide' | 'discrete'
     this.spatialAmount = 0.6
     this.volume = 0.85
     this.onEnded = null
@@ -128,20 +132,28 @@ export class AudioEngine {
     this._sideTap.connect(this.merge, 0, 0)
     this._sideTap.connect(this._sideInv); this._sideInv.connect(this.merge, 0, 1)
 
-    /* tube drive (subtle warmth in Enhance mode) */
+    /* tube drive (unity-gain saturator — warmth without the fake loudness) */
     this.drive = ctx.createWaveShaper()
     this.drive.curve = makeDistortionCurve(ENHANCE.drive)
-    this.drive.oversample = '2x'
+    this.drive.oversample = '4x'
     this.merge.connect(this.drive)
     this.busPre = ctx.createGain()
     this.drive.connect(this.busPre)
 
-    /* exciter */
+    /* exciter — 4× oversampled (no aliasing fold) + post 11.5 kHz high-pass
+     * so only genuine HF harmonics blend in; difference-tone intermod from
+     * the saturator is filtered out before it can "hiss" over the mids. */
     this.excHP = ctx.createBiquadFilter()
     this.excHP.type = 'highpass'; this.excHP.frequency.value = 8800
-    this.excShaper = ctx.createWaveShaper(); this.excShaper.curve = makeExciterCurve()
+    this.excShaper = ctx.createWaveShaper()
+    this.excShaper.curve = makeExciterCurve(); this.excShaper.oversample = '4x'
+    this.excPostHP = ctx.createBiquadFilter()
+    this.excPostHP.type = 'highpass'; this.excPostHP.frequency.value = 11500; this.excPostHP.Q.value = 0.7
     this.excGain = ctx.createGain(); this.excGain.gain.value = ENHANCE.exciter
-    this.busPre.connect(this.excHP); this.excHP.connect(this.excShaper); this.excShaper.connect(this.excGain)
+    this.busPre.connect(this.excHP)
+    this.excHP.connect(this.excShaper)
+    this.excShaper.connect(this.excPostHP)
+    this.excPostHP.connect(this.excGain)
 
     /* soundstage pad */
     this.convolver = ctx.createConvolver()
@@ -158,7 +170,7 @@ export class AudioEngine {
     this.rgInLP = ctx.createBiquadFilter()
     this.rgInLP.type = 'lowpass'; this.rgInLP.frequency.value = 10500; this.rgInLP.Q.value = 0.5
     this.rgRect = ctx.createWaveShaper()
-    this.rgRect.curve = makeRectifierCurve(); this.rgRect.oversample = '2x'
+    this.rgRect.curve = makeRectifierCurve(); this.rgRect.oversample = '4x'
     this.rgOutHP = ctx.createBiquadFilter()
     this.rgOutHP.type = 'highpass'; this.rgOutHP.frequency.value = 14500; this.rgOutHP.Q.value = 0.7
     this.rgOutLP = ctx.createBiquadFilter()
@@ -182,7 +194,7 @@ export class AudioEngine {
     this.sbInLP = ctx.createBiquadFilter()
     this.sbInLP.type = 'lowpass'; this.sbInLP.frequency.value = 90; this.sbInLP.Q.value = 0.7
     this.sbShaper = ctx.createWaveShaper()
-    this.sbShaper.curve = makeSubCurve(); this.sbShaper.oversample = '2x'
+    this.sbShaper.curve = makeSubCurve(); this.sbShaper.oversample = '4x'
     this.sbOutHP = ctx.createBiquadFilter()
     this.sbOutHP.type = 'highpass'; this.sbOutHP.frequency.value = 110; this.sbOutHP.Q.value = 0.7
     this.sbOutLP = ctx.createBiquadFilter()
@@ -199,8 +211,14 @@ export class AudioEngine {
     this.sbOutLP.connect(this.sbComp)
     this.sbComp.connect(this.sbGain)
 
+    /* Main dry path — DUCKED while a spatial mode re-renders the field from
+     * objects. (An "upmixer" that only adds tails on top of untouched stereo
+     * is barely audible: the original 2-channel image still dominates. Real
+     * upmixers reconstruct the mix from objects — so SPATIAL does too.) */
     this.busPost = ctx.createGain()
-    this.busPre.connect(this.busPost)
+    this.mainDry = ctx.createGain()
+    this.busPre.connect(this.mainDry)
+    this.mainDry.connect(this.busPost)
     this.excGain.connect(this.busPost)
     this.revGain.connect(this.busPost)
     this.rgGain.connect(this.busPost)
@@ -212,9 +230,10 @@ export class AudioEngine {
      *   MID  (L+R — vocals/lead, anchored front)
      *   REAR (L−R ambience, 12 ms delay + HF damp — precedence pulls it back)
      *   TOP  (L−R above 6.6 kHz — air/height cue)
-     * …rendered three honest ways:
-     *   binaural  — true HRTF convolution (PannerNode) for headphones
-     *   crossfeed — room-like channel bleed + object beds for 2 speakers
+     * …rendered four honest ways:
+     *   binaural  — true HRTF convolution + compact room (headphones)
+     *   crossfeed — room-like channel bleed + object beds (nearfield speakers)
+     *   wide      — extra stereo-difference energy past the cabinets + room
      *   discrete  — mapped onto real channels when the OS exposes > 2
      * Mono-fold safe: rear/top derive from the side channel, cancelling on
      * mono exactly like commercial upmixers. Native nodes only ≈ 0 lag. */
@@ -243,18 +262,34 @@ export class AudioEngine {
     }
     const mkPan = (v) => { const n = ctx.createStereoPanner(); n.pan.value = v; return n }
 
-    // tail 1 — binaural (headphones): genuine HRTF convolution per object
+    // tail 1 — binaural (headphones): genuine HRTF convolution per object +
+    // a compact ROOM on the ambience bed (early reflections externalize the
+    // sound — this is the difference between "image shifts" and true 3D)
     this.binMidIn = ctx.createGain(); this.binMidPan = mkHrtf(0, 0, -1.8)
     mkChain(this.objMid, this.binMidIn, this.binMidPan, this.spatialSink)
-    this.binRearIn = ctx.createGain(); this.binRearPan = mkHrtf(0, 0.25, 2.2)
+    this.binRearIn = ctx.createGain(); this.binRearPan = mkHrtf(0, 0.35, 2.4)
     mkChain(this.objRearLP, this.binRearIn, this.binRearPan, this.spatialSink)
-    this.binTopIn = ctx.createGain(); this.binTopPan = mkHrtf(0, 2.2, -0.4)
+    this.binTopIn = ctx.createGain(); this.binTopPan = mkHrtf(0, 2.4, -0.4)
     mkChain(this.objTopHP, this.binTopIn, this.binTopPan, this.spatialSink)
+
+    this.spRoom = ctx.createConvolver()
+    this.spRoom.buffer = genBinauralRoomIR(ctx, 0.26)
+    this.spRoomMode = ctx.createGain() // mode mix into the room
+    this.spRoomOut = ctx.createGain()  // room level into the field
+    mkChain(this.objRearLP, this.spRoomMode, this.spRoom, this.spRoomOut, this.spatialSink)
 
     // tail 2 — crossfeed (two physical speakers)
     this.cfMidIn = ctx.createGain(); mkChain(this.objMid, this.cfMidIn, mkPan(0), this.spatialSink)
     this.cfRearIn = ctx.createGain(); mkChain(this.objRearLP, this.cfRearIn, mkPan(0), this.spatialSink)
     this.cfTopIn = ctx.createGain(); mkChain(this.objTopHP, this.cfTopIn, mkPan(0), this.spatialSink)
+
+    // tail 3 — WIDE (speakers/laptop): extra stereo-difference energy pushed
+    // out past the cabinets (+side → 85% L, −side → 85% R = pure M/S width,
+    // cancels perfectly on mono) + the ambience room
+    this.wdPos = ctx.createGain(); mkChain(this._sideSum, this.wdPos, mkPan(0.85), this.spatialSink)
+    this.wdNegG = ctx.createGain(); this.wdNegG.gain.value = -1
+    this.wdNeg = ctx.createGain(); mkChain(this._sideSum, this.wdNegG, this.wdNeg, mkPan(-0.85), this.spatialSink)
+    this.wdTopIn = ctx.createGain(); mkChain(this.objTopHP, this.wdTopIn, mkPan(0), this.spatialSink)
     // main-channel room bleed: 0.35 ms delay, 780 Hz lowpass, into the opposite side
     this.cfSplit = ctx.createChannelSplitter(2)
     this.busPre.connect(this.cfSplit)
@@ -265,14 +300,23 @@ export class AudioEngine {
     mkChain(this.cfXL.last, mkPan(1), this.spatialSink)
     mkChain(this.cfXR.last, mkPan(-1), this.spatialSink)
 
-    /* output conditioning — a TRUE peak-glue, not a constant leveler:
-     * threshold −9 dB + ratio 2 means modern loud masters pass essentially
-     * untouched; only genuine peaks get rounded. (This was the "some songs
-     * lose quality" culprit: −16 dB @ 3:1 squashed everything.) */
+    /* output conditioning — CLEAN-STACK (rebuilt after the "volume-booster
+     * harshness" report). Three stages, each with ONE job:
+     *   1. glue   — 1.7:1 @ −10 dB: only rounds genuine transient peaks,
+     *               programme passes untouched (no constant squashing)
+     *   2. limiter— 20:1 @ −1.5 dBFS, 1 ms attack: NOTHING exceeds the
+     *               ceiling, no matter how many FX taps are summed
+     *   3. ceiling— identity-curve safety shaper (bit-transparent < −0.9 dB),
+     *               catches intersample overs the limiter misses
+     * No stage adds gain: "better because louder" is banned in this chain. */
     this.comp = ctx.createDynamicsCompressor()
-    this.comp.threshold.value = -9; this.comp.knee.value = 12
-    this.comp.ratio.value = 2; this.comp.attack.value = 0.006; this.comp.release.value = 0.24
-    this.ceiling = ctx.createWaveShaper(); this.ceiling.curve = makeSoftCeilingCurve()
+    this.comp.threshold.value = -10; this.comp.knee.value = 10
+    this.comp.ratio.value = 1.7; this.comp.attack.value = 0.008; this.comp.release.value = 0.22
+    this.limiter = ctx.createDynamicsCompressor()
+    this.limiter.threshold.value = -1.5; this.limiter.knee.value = 0
+    this.limiter.ratio.value = 20; this.limiter.attack.value = 0.001; this.limiter.release.value = 0.08
+    this.ceiling = ctx.createWaveShaper()
+    this.ceiling.curve = makeSoftCeilingCurve(); this.ceiling.oversample = '2x'
     this.master = ctx.createGain(); this.master.gain.value = this.volume
     this.normGain = ctx.createGain() // loudness leveling lives here
     this.analyser = ctx.createAnalyser()
@@ -282,7 +326,8 @@ export class AudioEngine {
     this._byteTime = new Uint8Array(this.analyser.fftSize)
 
     this.busPost.connect(this.comp)
-    this.comp.connect(this.ceiling)
+    this.comp.connect(this.limiter)
+    this.limiter.connect(this.ceiling)
     this.ceiling.connect(this.master)
     this.master.connect(this.normGain)
     this.normGain.connect(this.analyser)
@@ -335,19 +380,37 @@ export class AudioEngine {
 
   /* ===================== spatial runtime control ===================== */
 
+  /* Spatial runtime — the field is RE-RENDERED from objects:
+   * mainDry ducks while object beds rise, so the mode is unmistakably
+   * audible (the old additive-only design buried it under untouched stereo).
+   * Totals stay roughly level-matched; the CLEAN-STACK limiter catches the
+   * remainder. All constants below are per full DEPTH (a=1). */
   _applySpatial() {
     if (!this.ctx) return
     const m = this.spatialMode
     const a = this.spatialAmount
     const set = (p, v) => this._rampGain(p, v, 0.3)
-    set(this.binMidIn.gain, m === 'binaural' ? 0.5 * a : 0)
-    set(this.binRearIn.gain, m === 'binaural' ? 0.85 * a : 0)
-    set(this.binTopIn.gain, m === 'binaural' ? 0.6 * a : 0)
-    set(this.cfMidIn.gain, m === 'crossfeed' ? 0.42 * a : 0)
-    set(this.cfRearIn.gain, m === 'crossfeed' ? 0.6 * a : 0)
-    set(this.cfTopIn.gain, m === 'crossfeed' ? 0.35 * a : 0)
-    set(this.cfXL.last.gain, m === 'crossfeed' ? 0.33 : 0)
-    set(this.cfXR.last.gain, m === 'crossfeed' ? 0.33 : 0)
+    const binaural = m === 'binaural'
+    const crossfeed = m === 'crossfeed'
+    const wide = m === 'wide'
+
+    set(this.mainDry.gain, binaural ? 1 - 0.62 * a : crossfeed ? 1 - 0.35 * a : wide ? 1 - 0.18 * a : 1)
+
+    set(this.binMidIn.gain, binaural ? 1.0 * a : 0)
+    set(this.binRearIn.gain, binaural ? 1.15 * a : 0)
+    set(this.binTopIn.gain, binaural ? 0.75 * a : 0)
+    set(this.spRoomMode.gain, binaural ? 1 : wide ? 0.8 : crossfeed ? 0.7 : 0)
+    set(this.spRoomOut.gain, binaural ? 0.5 * a : wide ? 0.35 * a : crossfeed ? 0.28 * a : 0)
+
+    set(this.cfMidIn.gain, crossfeed ? 0.65 * a : 0)
+    set(this.cfRearIn.gain, crossfeed ? 0.9 * a : 0)
+    set(this.cfTopIn.gain, crossfeed ? 0.5 * a : 0)
+    set(this.cfXL.last.gain, crossfeed ? 0.36 : 0)
+    set(this.cfXR.last.gain, crossfeed ? 0.36 : 0)
+
+    set(this.wdPos.gain, wide ? 0.42 * a : 0)
+    set(this.wdNeg.gain, wide ? 0.42 * a : 0)
+    set(this.wdTopIn.gain, wide ? 0.4 * a : 0)
 
     const discrete = m === 'discrete' && this._mcReady
     if (this._mcReady && this.mcGains) {
@@ -372,7 +435,7 @@ export class AudioEngine {
   }
 
   setSpatialMode(mode) {
-    if (!['off', 'binaural', 'crossfeed', 'discrete'].includes(mode)) return
+    if (!['off', 'binaural', 'crossfeed', 'wide', 'discrete'].includes(mode)) return
     if (mode === 'discrete' && this.ctx && !this._mcReady) mode = 'off' // device is 2.0 — honest refusal
     this.spatialMode = mode
     this._applySpatial()

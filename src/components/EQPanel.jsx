@@ -2,16 +2,17 @@ import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { usePlayer } from '../store/usePlayerStore'
 import { engine } from '../audio/engineSingleton'
-import { EQ_BANDS } from '../audio/dsp'
+import { EQ_BANDS, EQ_PRESETS } from '../audio/dsp'
 import { I } from './icons'
 
 const STAGES = [
-  ['SPATIAL OBJECTS', 'M/S ambience extraction → HRTF / crossfeed / discrete'],
+  ['SPATIAL OBJECTS', 're-renders the field — HRTF + room / wide / discrete'],
   ['HI-BAND REGEN', 'rebuilds the 15–21 kHz octave lossy cuts (SBR-class)'],
   ['VIRTUAL SUB', 'bass harmonics small speakers can actually play'],
-  ['SPECTRAL EXCITER', 'HF harmonic reconstruction'],
+  ['SPECTRAL EXCITER', '4×-oversampled HF harmonics — hiss-free'],
   ['M/S SOUNDSTAGE', 'width + convolution room pad'],
-  ['TUBE WARMTH', 'analog-style soft-clip drive'],
+  ['TUBE WARMTH', 'unity-gain soft-clip — warmth without fake loudness'],
+  ['CLEAN OUTPUT', 'glue → −1.5 dB true limiter → transparent ceiling'],
   ['LOUDNESS LEVEL', 'off by default — dynamics preserved'],
 ]
 
@@ -23,28 +24,50 @@ export function EQPanelContent() {
     spatialMode, setSpatialMode, spatialAmount, setSpatialAmount,
   } = usePlayer()
   const [gains, setGains] = useState(() => (engine.ready ? engine.getBandValues() : new Array(EQ_BANDS.length).fill(0)))
+  const [preset, setPreset] = useState(null)
   // Probed on open (post-gesture → AudioContext exists most of the time).
   const [spInfo] = useState(() => { try { engine.ensure(); return engine.getSpatialInfo() } catch { return { maxChannels: 2, discreteAvailable: false } } })
 
   const setBand = (i, v) => {
     const db = parseFloat(v)
     setGains((g) => g.map((x, j) => (j === i ? db : x)))
+    setPreset(null)
     engine.ensure()
     engine.setBand(i, db)
+  }
+
+  const applyPreset = (name) => {
+    const vals = EQ_PRESETS[name] || EQ_PRESETS.flat
+    setGains([...vals])
+    setPreset(name)
+    engine.ensure()
+    vals.forEach((db, i) => engine.setBand(i, db))
   }
 
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
-        <div className="mb-3 flex items-center justify-between text-[9px] tracking-[0.2em] text-white/30">
+        <div className="mb-2 flex items-center justify-between text-[9px] tracking-[0.2em] text-white/30">
           <span>7-BAND PARAMETRIC</span>
-          <button
-            onClick={() => setGains(new Array(EQ_BANDS.length).fill(0)) || EQ_BANDS.forEach((_, i) => setBand(i, 0))}
-            className="uppercase tracking-[0.2em] text-white/30 transition-colors hover:text-acc"
-          >
-            Flat
-          </button>
+          <div className="flex gap-1">
+            {[
+              ['flat', 'FLAT'], ['clarity', 'CLARITY'], ['bass', 'BASS'], ['vocal', 'VOCAL'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => applyPreset(id)}
+                className={`rounded-md border px-1.5 py-1 text-[8px] tracking-[0.14em] transition-colors ${
+                  preset === id ? 'border-acc/70 bg-white/[0.06] text-acc' : 'border-white/10 text-white/35 hover:border-white/30 hover:text-white/70'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
+        <p className="mb-2 text-[8.5px] leading-snug text-white/25">
+          CLARITY = the tight, polished streaming-service curve (mud cut, presence lift).
+        </p>
         <div className="flex justify-between">
           {EQ_BANDS.map((b, i) => (
             <div key={b.label} className="flex flex-col items-center gap-1.5">
@@ -95,8 +118,9 @@ export function EQPanelContent() {
         <div className="mb-3 grid grid-cols-2 gap-1.5">
           {[
             ['off', 'OFF', 'plain stereo'],
-            ['binaural', 'HEADPHONES', 'HRTF binaural — objects around & above you'],
-            ['crossfeed', 'SPEAKERS', 'room-like bleed past the cabinets'],
+            ['binaural', 'HEADPHONES', 'HRTF + room — sound LEAVES the skull'],
+            ['wide', 'WIDE', 'image spills past the speakers'],
+            ['crossfeed', 'NEARFIELD', 'room-like bleed for desk speakers'],
             ...(spInfo.discreteAvailable ? [['discrete', `DISCRETE ${spInfo.maxChannels}.0`, 'objects mapped to real channels']] : []),
           ].map(([id, label, hint]) => (
             <button
@@ -111,10 +135,10 @@ export function EQPanelContent() {
             </button>
           ))}
         </div>
-        <RestoreSlider label="DEPTH" hint="object blend into the mix" value={spatialAmount} disabled={spatialMode === 'off'} onChange={setSpatialAmount} />
+        <RestoreSlider label="DEPTH" hint="how much of the field is re-rendered from objects" value={spatialAmount} disabled={spatialMode === 'off'} onChange={setSpatialAmount} />
         <div className="text-[8.5px] leading-relaxed text-white/25">
-          Soundbars & TVs: use SPEAKERS — no app can see inside a soundbar's drivers, but these
-          virtual cues survive on the bar. Centre/rear/height objects cancel safely on mono.
+          Soundbars & TVs: use WIDE or NEARFIELD — no app can see inside a soundbar's drivers,
+          but these virtual cues survive on the bar. Centre/rear/height objects cancel safely on mono.
         </div>
       </div>
 
@@ -166,7 +190,7 @@ export function EQPanelContent() {
             transition={{ delay: 0.05 * i }}
             className="flex items-center gap-3 rounded-xl border border-white/5 bg-white/[0.03] px-3 py-2.5"
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${i === 6 && !normalizeOn ? 'bg-white/20' : 'bg-acc shadow-acc'}`} />
+            <span className={`h-1.5 w-1.5 rounded-full ${name === 'LOUDNESS LEVEL' && !normalizeOn ? 'bg-white/20' : 'bg-acc shadow-acc'}`} />
             <div>
               <div className="text-[10px] font-semibold tracking-[0.18em] text-white/80">{name}</div>
               <div className="text-[9px] text-white/35">{sub}</div>

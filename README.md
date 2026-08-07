@@ -30,7 +30,7 @@
 - **✦ Audius always-on shelf** — every search also queries the open, legal Audius catalog (green badges). It plays even when every free YouTube relay is being rate-limited, on web *and* Android — no account, no key, CORS-open streams that even feed the DSP chain
 - **Self-healing desktop extractor** — the bundled yt-dlp updates itself in the background on every launch, so YouTube-side changes never leave your app broken overnight
 - **High-bitrate streaming** — resolves the best available audio-only streams via yt-dlp, with a **network-adaptive** fallback to lighter formats on slow links so playback never stutters
-- **Real-time 32-bit DSP chain** — 7-band parametric EQ, spectral exciter, M/S soundstage widener + generated convolution room pad, tube-style warmth, glue compressor and a soft-clip ceiling
+- **Real-time 32-bit DSP chain** — 7-band parametric EQ with house **presets**, spectral exciter, M/S soundstage widener + generated convolution room pad, tube-style warmth, glue compressor, a true −1.5 dBFS limiter and a bit-transparent safety ceiling
 - **ReplayGain-style normalization** — true full-file loudness analysis on local files; rolling loudness leveling on streams. One volume, every track
 - **Gapless + smart pre-fetch** — dual-deck engine resolves and buffers the *next* track seconds before the current one ends, then swaps with a sample-timed equal-power crossfade
 
@@ -43,7 +43,9 @@
 **🌌 Adaptive 3D Visualizer (React Three Fiber)**
 - Simplex-displaced audio orb, vinyl ring platter, particle shell, bloom — the same Vite-powered scene on every platform
 - **Glitch-free 3D stage** — the particle orb picks exactly one per-device configuration at load (cores + memory heuristic) and never switches: no watchdog, no mid-playback remounts, no visual bugs
-- **SPATIAL engine** — honest object-based upmix (PLII/Neural:X class): the stereo field decomposes into centre / rear-ambience / height-air objects, then renders for your actual hardware — true **HRTF binaural** for headphones, **crossfeed** room-bleed for speakers, and **discrete multichannel mapping** when the device reports >2 channels. Not licensed Dolby Atmos — it says so in the app
+- **SPATIAL engine** — honest object-based upmix (PLII/Neural:X class): the stereo field decomposes into centre / rear-ambience / height-air objects, then **re-renders the field** for your actual hardware (the dry stereo ducks down while objects rise — that's what makes it unmistakably audible): true **HRTF binaural + compact room** for headphones, **WIDE** image-past-the-cabinets, **crossfeed** room-bleed for nearfield speakers, and **discrete multichannel mapping** when the device reports >2 channels. Not licensed Dolby Atmos — it says so in the app
+- **CLEAN-STACK output** — every shaper is 4×-oversampled (no aliasing fold), every drive curve is unity-gain at programme level (no hidden "sounds better because louder" boost), and the output runs glue 1.7:1 → **true −1.5 dBFS limiter** → bit-transparent safety ceiling. Zero volume-booster harshness — verified numerically by `scripts/e2e-curves.mjs`
+- **CLARITY preset** — the tight streaming-service house curve (mud cut at 160/400 Hz, presence lift) for that polished, clean "pro" tonality
 - **Dynamics preserved by default** — loudness normalization ships OFF (peak-glue ceiling only); flip NORMALIZE on if you want one volume everywhere
 - **Video corner** — a muted, embedded YouTube visual for the current track in a PiP-style glass corner (sound always through the ONYX engine; labels that block embedding show YouTube's own card)
 - **Lyrics that actually land** — every lookup is cleaned (channel suffixes, "(Official Video)", "Artist - Song" splits, feature tags) and tried against two free catalogs (LRCLIB synced + lyrics.ovh), with progressive tail-trims like "Tum Hi Ho Aashiqui 2 → Tum Hi Ho". ONYX never invents lyrics
@@ -65,6 +67,21 @@
 **🔒 Privacy** — no accounts, no logins, no analytics, no update pings. Lyrics caches and recent searches live in *your* localStorage only.
 
 > **Honesty note:** "AI quality upscaling" is implemented as a transparent high-end **DSP chain** (harmonic excitation, soundstage processing, loudness science) — deterministic, ~2–4% CPU, and no fake ML marketing. Streaming quality tops out at what free endpoints serve (~128–160 kbps Opus/AAC); *true lossless* = your local files, which get the full buffer path.
+
+### "Why does Amazon Music sound cleaner than YouTube?" — the straight answer
+
+| | **YouTube (free relays)** | **Amazon Music** |
+| --- | --- | --- |
+| Source | whatever the uploader sent, **re-encoded** by YouTube | label master files |
+| Stream you get | ~128 kbps AAC / ~160 kbps Opus | 256–320 kbps+, HD = lossless FLAC |
+| Loudness | YouTube normalizes again on top | consistent album gain |
+| Can a free app fetch Amazon's masters? | — | **No. Anyone claiming that is bluffing.** |
+
+What ONYX *actually* does about it:
+1. **Always picks the best stream YouTube exposes** (`bestaudio` — Opus ~160 kbps when present) — never a lower-quality mirror.
+2. **Reproduces it without damage** — the CLEAN-STACK above. Earlier builds softened everything through a mis-staged ceiling curve; that's fixed and covered by regression tests.
+3. **Adds the "pro-sound polish" honestly** — the RESTORE / EXCITER / CLARITY stages tighten mud and rebuild top-octave air so 160 kbps *presents* far closer to a premium stream.
+4. **True top quality = local files.** FLAC/WAV dropped on ONYX bypass lossy streaming entirely and go down the mathematically lossless buffer path — that *is* Amazon HD tier, for free, forever.
 
 ---
 

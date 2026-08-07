@@ -62,7 +62,12 @@ await page.waitForTimeout(600)
 const sp = await page.evaluate(() => {
   const e = window.__onyxEngine
   const info = e.getSpatialInfo()
-  return { mode: info.mode, maxCh: info.maxChannels, binMid: e.binMidIn?.gain?.value?.toFixed(2), cfMid: e.cfMidIn?.gain?.value?.toFixed(2) }
+  return {
+    mode: info.mode, maxCh: info.maxChannels,
+    mainDry: e.mainDry?.gain?.value?.toFixed(2),
+    cfMid: e.cfMidIn?.gain?.value?.toFixed(2),
+    room: e.spRoomOut?.gain?.value?.toFixed(2),
+  }
 })
 console.log('SPATIAL:', JSON.stringify(sp))
 await page.evaluate(() => window.__onyxEngine.setSpatialMode('off'))

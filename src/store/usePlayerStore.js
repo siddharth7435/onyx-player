@@ -44,9 +44,11 @@ export const usePlayer = create((set, get) => ({
   lyricsOpen: false,
   videoOpen: false, // muted YouTube visual corner for the current track
   enhanceOn: true,
+  // v2 keys: pre-CLEAN-STACK stored mixes (0.55/0.5 into pre-fix shapers) are
+  // intentionally dropped — the retuned engine ships gentler safe defaults.
   restoreOn: storage.get('restore.on', true),
-  restAir: storage.get('restore.air', 0.55),
-  restSub: storage.get('restore.sub', 0.5),
+  restAir: storage.get('restore2.air', 0.5),
+  restSub: storage.get('restore2.sub', 0.35),
   normalizeOn: false, // dynamics preserved by default (spec: normalize = FALSE)
   spatialMode: storage.get('spatial.mode', 'off'),
   spatialAmount: storage.get('spatial.amt', 0.6),
@@ -243,13 +245,13 @@ export const usePlayer = create((set, get) => ({
   },
   setRestAir: (v) => {
     const x = Math.min(1, Math.max(0, Number(v) || 0))
-    storage.set('restore.air', x)
+    storage.set('restore2.air', x)
     engine.setRestoreAir(x)
     set({ restAir: x })
   },
   setRestSub: (v) => {
     const x = Math.min(1, Math.max(0, Number(v) || 0))
-    storage.set('restore.sub', x)
+    storage.set('restore2.sub', x)
     engine.setRestoreSub(x)
     set({ restSub: x })
   },

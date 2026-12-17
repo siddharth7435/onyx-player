@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050507" />
+    <meta name="description" content="ONYX — free, open-source, zero-tracking hi-fi music deck. Lossless local playback, gapless DSP, adaptive 3D visualizer. Web · Windows · Android." />
+    <title>ONYX — Audio Deck</title>
+
+    <!-- web app / PWA -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ONYX" />
+    <meta name="format-detection" content="telephone=no" />
+
+    <!-- ONYX browser shell: bridges window.onyx + Media Session (background,
+         screen-off and Bluetooth playback) BEFORE the app bundle boots. -->
+    <script src="./onyx-bridge.js"></script>
+
+    <script src="./youtube-player.js"></script>
+    <script type="module" crossorigin src="./assets/index-Bq-cAkWY.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CNqKny7w.css" />
+    <link rel="stylesheet" href="./onyx-web.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

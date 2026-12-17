@@ -1,0 +1,128 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - 'arena/5db93542-onyx-player'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Validate static artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path('pages-site')
+          required = [
+              'index.html', '.nojekyll', 'LICENSE', 'README.md',
+              'assets/index-Bq-cAkWY.js', 'assets/index-CNqKny7w.css',
+              'onyx-bridge.js', 'onyx-web.css', 'youtube-player.js',
+              'manifest.webmanifest', 'icons/icon-192.png',
+          ]
+          missing = [name for name in required if not (root / name).is_file()]
+          if missing:
+              raise SystemExit('Missing static Pages files: ' + ', '.join(missing))
+          if (root / 'AGENT-HANDOFF.md').exists():
+              raise SystemExit('Private handoff instructions must not be deployed')
+          if any(p.name == 'node_modules' for p in root.rglob('*')):
+              raise SystemExit('node_modules must not be included in the Pages artifact')
+          index = (root / 'index.html').read_text(encoding='utf-8')
+          refs = re.findall(r'(?:src|href)=["\']([^"\']+)', index)
+          absolute = [ref for ref in refs if ref.startswith('/') or re.match(r'^[a-z]+:', ref, re.I)]
+          if absolute:
+              raise SystemExit('Use relative asset URLs for repository Pages subpaths: ' + ', '.join(absolute))
+          secret_patterns = [
+              re.compile(rb'AIza[0-9A-Za-z_-]{30,}'),
+              re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
+              re.compile(rb'gh[pousr]_[A-Za-z0-9]{30,}'),
+          ]
+          for file in root.rglob('*'):
+              if file.is_symlink():
+                  raise SystemExit(f'Symlink is not allowed in static artifact: {file}')
+              if not file.is_file():
+                  continue
+              content = file.read_bytes()
+              if any(pattern.search(content) for pattern in secret_patterns):
+                  raise SystemExit(f'Possible credential material in static artifact: {file}')
+          print(f'Validated {sum(p.is_file() for p in root.rglob("*"))} static files in {root}')
+          PY
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-site
+
+      - name: Deploy Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  verify:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install test dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Generate short local audio fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          fixture_dir="$RUNNER_TEMP/onyx-audio-tests"
+          mkdir -p "$fixture_dir"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 20 -ac 2 -c:a pcm_s16le "$fixture_dir/onyx-e2e-wav.wav"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=660:sample_rate=48000' -t 20 -ac 2 -c:a libmp3lame -q:a 4 "$fixture_dir/onyx-e2e-mp3.mp3"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=880:sample_rate=48000' -t 20 -ac 2 -c:a flac "$fixture_dir/onyx-e2e-flac.flac"
+          ls -lh "$fixture_dir"
+
+      - name: Test the deployed HTTPS site in Chromium
+        env:
+          PAGES_URL: ${{ needs.deploy.outputs.page_url }}
+          FIXTURE_DIR: ${{ runner.temp }}/onyx-audio-tests
+        run: node scripts/pages-smoke.mjs

@@ -148,6 +148,17 @@ async function startLocalQueue(page, files) {
   return readState(page);
 }
 
+function visibleTrackTitle(title) {
+  const maxLength = 46;
+  return title.length > maxLength ? `${title.slice(0, maxLength - 1)}…` : title;
+}
+
+function seekSlider(page) {
+  // ONYX renders a compact seek rail above the full transport on small screens.
+  // Scope to the footer transport so Playwright never chooses the wrong slider.
+  return page.locator('footer').getByRole('slider', { name: 'Seek playback' });
+}
+
 async function findAndClickResult(page, expectedId = null) {
   await page.waitForFunction((id) => {
     const state = window.__ONYX__?.store?.getState?.();
@@ -159,7 +170,7 @@ async function findAndClickResult(page, expectedId = null) {
     return state.items.find((entry) => !id || entry.id === id) || null;
   }, expectedId);
   if (!item) throw new Error('Search returned no selectable YouTube track');
-  const result = page.locator('aside').getByText(item.title, { exact: true }).first();
+  const result = page.locator('aside').getByText(visibleTrackTitle(item.title), { exact: true }).first();
   await result.waitFor({ state: 'visible', timeout: 8000 });
   await result.click();
   return item;
@@ -230,7 +241,7 @@ async function checkYoutubeGeometry(page, label) {
 }
 
 async function testSeekByDrag(page, label) {
-  const slider = page.getByRole('slider', { name: 'Seek playback' });
+  const slider = seekSlider(page);
   await slider.waitFor({ state: 'visible', timeout: 8000 });
   const box = await slider.boundingBox();
   const duration = Number(await slider.getAttribute('aria-valuemax'));
@@ -248,7 +259,7 @@ async function testSeekByDrag(page, label) {
 }
 
 async function testKeyboardSeek(page, label) {
-  const slider = page.getByRole('slider', { name: 'Seek playback' });
+  const slider = seekSlider(page);
   await slider.waitFor({ state: 'visible', timeout: 8000 });
   const duration = Number(await slider.getAttribute('aria-valuemax'));
   requireCheck(duration > 8, `${label}: keyboard seek has a known duration`, `${duration}s`);
@@ -462,6 +473,12 @@ try {
         await box.waitFor({ state: 'visible', timeout: 8000 });
         const iframe = box.locator('iframe');
         await iframe.waitFor({ state: 'visible', timeout: 18000 });
+        await page.waitForFunction((videoId) => {
+          const iframe = document.querySelector('.onyx-youtube-player iframe');
+          if (!iframe?.src) return false;
+          try { return new URL(iframe.src).pathname.includes(`/embed/${videoId}`); }
+          catch { return false; }
+        }, id, { timeout: 18000, polling: 150 });
         const src = await iframe.getAttribute('src');
         requireCheck(!!src && src.includes(`/embed/${id}`), 'Direct ID opened in the official YouTube iframe', src || 'iframe src missing');
         const bounds = await iframe.boundingBox();
@@ -556,7 +573,7 @@ try {
     }
     const item = await page.evaluate(() => window.__ONYX__.store.getState().items[0]);
     report('PASS', 'Ordinary text search returned a YouTube result', `${item.title} (${item.id})`);
-    const result = page.locator('aside').getByText(item.title, { exact: true }).first();
+    const result = page.locator('aside').getByText(visibleTrackTitle(item.title), { exact: true }).first();
     await result.click();
     try {
       await page.waitForFunction((id) => {
@@ -621,7 +638,7 @@ try {
     const wav = path.join(fixturesDir, 'onyx-e2e-wav.wav');
     const mobileState = await startLocalQueue(mobilePage, [wav]);
     requireCheck(mobileState.current?.local && mobileState.status === 'playing', 'Mobile WAV playback starts', `${mobileState.current?.title}; ${mobileState.status}`);
-    const mobileSlider = mobilePage.getByRole('slider', { name: 'Seek playback' });
+    const mobileSlider = seekSlider(mobilePage);
     await mobileSlider.waitFor({ state: 'visible', timeout: 8000 });
     const sliderBounds = await mobileSlider.boundingBox();
     requireCheck(sliderBounds && sliderBounds.width > 120, 'Touch seek slider is visible and wide enough on mobile', `${Math.round(sliderBounds?.width || 0)}px`);

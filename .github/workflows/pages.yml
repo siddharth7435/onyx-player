@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - 'arena/5db93542-onyx-player'
   workflow_dispatch:
 
 permissions:
@@ -16,6 +15,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read

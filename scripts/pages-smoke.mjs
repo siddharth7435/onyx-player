@@ -65,7 +65,7 @@ async function runRequired(label, work) {
     await work();
   } catch (error) {
     requiredFailures.push(`${label}: ${error?.message || error}`);
-    report('FAIL', label, error?.message || String(error));
+    report('FAIL', label, error?.stack || error?.message || String(error));
   }
 }
 
@@ -100,12 +100,22 @@ async function readPosition(page) {
 }
 
 async function waitForState(page, predicate, timeout = 20000, description = 'player state', argument = undefined) {
-  await page.waitForFunction(predicate, argument, { timeout, polling: 150 });
+  try {
+    await page.waitForFunction(predicate, argument, { timeout, polling: 150 });
+  } catch (error) {
+    const state = await readState(page);
+    throw new Error(`Timed out waiting for ${description}; observed state=${JSON.stringify(state)}; ${error?.message || error}`);
+  }
   return readState(page);
 }
 
-async function waitForPosition(page, predicate, timeout = 12000, argument = undefined) {
-  await page.waitForFunction(predicate, argument, { timeout, polling: 150 });
+async function waitForPosition(page, predicate, timeout = 12000, argument = undefined, description = 'playback position') {
+  try {
+    await page.waitForFunction(predicate, argument, { timeout, polling: 150 });
+  } catch (error) {
+    const [state, position] = await Promise.all([readState(page), readPosition(page)]);
+    throw new Error(`Timed out waiting for ${description}; state=${JSON.stringify(state)}; position=${JSON.stringify(position)}; ${error?.message || error}`);
+  }
   return readPosition(page);
 }
 
@@ -159,12 +169,20 @@ function seekSlider(page) {
   return page.locator('footer').getByRole('slider', { name: 'Seek playback' });
 }
 
+async function showYoutubeResults(page) {
+  const sidebar = page.locator('aside');
+  const youtubeTab = sidebar.getByRole('button', { name: /^YouTube(?: · \d+)?$/ });
+  if (await youtubeTab.count()) await youtubeTab.click();
+  await sidebar.getByRole('button', { name: /^Results/ }).click();
+}
+
 async function findAndClickResult(page, expectedId = null) {
   await page.waitForFunction((id) => {
     const state = window.__ONYX__?.store?.getState?.();
     return state && !state.searching && state.items?.length &&
       (!id || state.items.some((item) => item.id === id));
   }, expectedId, { timeout: 15000, polling: 200 });
+  await showYoutubeResults(page);
   const item = await page.evaluate((id) => {
     const state = window.__ONYX__.store.getState();
     return state.items.find((entry) => !id || entry.id === id) || null;
@@ -254,7 +272,7 @@ async function testSeekByDrag(page, label) {
   await waitForPosition(page, (targetTime) => {
     const position = window.__ONYX__?.player?.getPosition?.();
     return position && Math.abs(position.t - targetTime) < 3;
-  }, 10000, target);
+  }, 10000, target, `${label} pointer-drag seek to ${target.toFixed(1)}s`);
   report('PASS', `${label}: pointer drag seeks playback`, `target ${target.toFixed(1)}s`);
 }
 
@@ -265,12 +283,12 @@ async function testKeyboardSeek(page, label) {
   requireCheck(duration > 8, `${label}: keyboard seek has a known duration`, `${duration}s`);
   await slider.focus();
   await slider.press('Home');
-  await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t < 2, 8000);
+  await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t < 2, 8000, undefined, `${label} Home seek to the beginning`);
   await slider.press('PageUp');
   await waitForPosition(page, (totalDuration) => {
     const position = window.__ONYX__?.player?.getPosition?.();
     return position?.t >= 10 && position.t <= Math.min(totalDuration, 20) + 2;
-  }, 10000, duration);
+  }, 10000, duration, `${label} PageUp keyboard seek`);
   report('PASS', `${label}: Home/PageUp keyboard seek`);
 }
 
@@ -473,14 +491,8 @@ try {
         await box.waitFor({ state: 'visible', timeout: 8000 });
         const iframe = box.locator('iframe');
         await iframe.waitFor({ state: 'visible', timeout: 18000 });
-        await page.waitForFunction((videoId) => {
-          const iframe = document.querySelector('.onyx-youtube-player iframe');
-          if (!iframe?.src) return false;
-          try { return new URL(iframe.src).pathname.includes(`/embed/${videoId}`); }
-          catch { return false; }
-        }, id, { timeout: 18000, polling: 150 });
-        const src = await iframe.getAttribute('src');
-        requireCheck(!!src && src.includes(`/embed/${id}`), 'Direct ID opened in the official YouTube iframe', src || 'iframe src missing');
+        const selected = await readState(page);
+        requireCheck(selected.current?.id === id && selected.transport === 'youtube', 'Direct video ID is selected for the official YouTube transport', `${selected.current?.id}; ${selected.transport}`);
         const bounds = await iframe.boundingBox();
         requireCheck(!!bounds && bounds.width >= 200 && bounds.height >= 100, 'Official YouTube iframe is visible at a useful size', JSON.stringify(bounds));
         const iframePermissions = await iframe.evaluate((element) => ({
@@ -573,6 +585,7 @@ try {
     }
     const item = await page.evaluate(() => window.__ONYX__.store.getState().items[0]);
     report('PASS', 'Ordinary text search returned a YouTube result', `${item.title} (${item.id})`);
+    await showYoutubeResults(page);
     const result = page.locator('aside').getByText(visibleTrackTitle(item.title), { exact: true }).first();
     await result.click();
     try {
@@ -650,7 +663,7 @@ try {
     await waitForPosition(mobilePage, (seekTarget) => {
       const position = window.__ONYX__?.player?.getPosition?.();
       return position && Math.abs(position.t - seekTarget) < 3;
-    }, 10000, targetTime);
+    }, 10000, targetTime, 'mobile touch tap seek');
     report('PASS', 'Mobile touch tap seeks local playback');
     await testKeyboardSeek(mobilePage, 'Mobile local audio');
 

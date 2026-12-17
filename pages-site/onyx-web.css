@@ -171,43 +171,11 @@ img {
     -webkit-backdrop-filter: blur(16px) saturate(1.15);
     backdrop-filter: blur(16px) saturate(1.15);
   }
-
-  /* The recovered bundle hides its desktop transport (including the seek
-     slider) below 768px. Restore only the slider as a dedicated touch row. */
-  footer {
-    flex-wrap: wrap !important;
-    height: auto !important;
-    row-gap: 8px;
-    column-gap: 8px;
-    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
-    align-content: center;
-  }
-  footer > div:first-child {
-    flex: 1 1 100% !important;
-    min-width: 0 !important;
-  }
-  footer > div:nth-child(2) {
-    display: flex !important;
-    flex: 1 1 100% !important;
-    min-width: 0 !important;
-  }
-  footer > div:nth-child(2) > div:first-child {
-    display: none !important;
-  }
-  footer > div:nth-child(2) > div:last-child {
-    display: flex !important;
-    flex: 1 1 100%;
-    width: 100%;
-    min-width: 0;
-  }
-  footer > div[class*='md:hidden'] {
-    flex: 1 1 100% !important;
-    justify-content: center !important;
-  }
 }
 
 /* ------------------------------------------------------------------ */
 /* 4b. Narrow phones (≤480px) — give the track title the room it needs  */
+/*     and stack the transport into two comfortable rows.               */
 /* ------------------------------------------------------------------ */
 @media (max-width: 480px) {
   /* header: drop the decorative version caption, compact the engine pill */
@@ -222,6 +190,24 @@ img {
     white-space: nowrap;
   }
 
+  /* transport: row 1 = artwork + title/artist, row 2 = controls */
+  footer {
+    flex-wrap: wrap !important;
+    height: auto !important;
+    row-gap: 8px;
+    column-gap: 8px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+    align-content: center;
+  }
+  footer > div:first-child {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+  /* the mobile control cluster (the bundle marks it md:hidden) */
+  footer > div[class*='md:hidden'] {
+    flex: 1 1 100% !important;
+    justify-content: center !important;
+  }
   /* let long titles breathe over two lines instead of a 86px ellipsis */
   footer [class*='truncate'] {
     white-space: normal !important;
@@ -245,26 +231,10 @@ img {
 .onyx-seek:hover .onyx-seek-knob,.onyx-seek:focus-visible .onyx-seek-knob,.onyx-seek:active .onyx-seek-knob{opacity:1}
 .onyx-seek:focus-visible{outline:2px solid var(--acc,#00e5ff);outline-offset:2px;border-radius:5px}
 @media (prefers-reduced-motion:reduce){.onyx-seek-fill,.onyx-seek-knob{transition:none!important}}
-.onyx-youtube-player{position:fixed;z-index:100;right:12px;bottom:calc(env(safe-area-inset-bottom, 0px) + 108px);width:min(330px,calc(100vw - 24px));min-width:200px;background:#0d1018;color:#fff;border:1px solid #ffffff33;border-radius:14px;overflow:hidden;box-shadow:0 12px 48px #000b}
+.onyx-youtube-player{position:fixed;z-index:100;right:12px;bottom:12px;width:min(330px,calc(100vw - 24px));min-width:200px;background:#0d1018;color:#fff;border:1px solid #ffffff33;border-radius:14px;overflow:hidden;box-shadow:0 12px 48px #000b}
 .onyx-youtube-player[hidden]{display:none}
 .onyx-yt-header{height:32px;padding:0 10px;display:flex;align-items:center;justify-content:space-between;font:600 10px system-ui;letter-spacing:.12em;color:#c5faff}
 .onyx-yt-header button{font:24px system-ui;color:#fff;background:none;border:0;cursor:pointer;line-height:1}
 .onyx-youtube-player iframe{display:block;width:100%;height:200px;border:0}
 .onyx-yt-help{font:11px/1.35 system-ui;padding:7px 10px;color:#d2d6e0}
 .onyx-yt-help a{color:#7ee8fa;text-decoration:underline;white-space:nowrap}
-
-/* Keep the visible YouTube iframe above the fixed transport controls. */
-@media (max-width: 767px) {
-  .onyx-youtube-player {
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 192px);
-  }
-  .onyx-youtube-player iframe {
-    height: min(200px, 26vh);
-  }
-}
-
-@media (max-height: 560px) and (max-width: 767px) {
-  .onyx-youtube-player iframe {
-    height: min(140px, 24vh);
-  }
-}

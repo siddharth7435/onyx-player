@@ -200,9 +200,9 @@ function visibleTrackTitle(title) {
 }
 
 function seekSlider(page) {
-  // ONYX renders a compact seek rail above the full transport on small screens.
-  // Scope to the footer transport so Playwright never chooses the wrong slider.
-  return page.locator('footer').getByRole('slider', { name: 'Seek playback' });
+  // Desktop places the slider in the footer; the compact mobile layout puts it
+  // in a separate panel immediately above the footer.
+  return page.getByRole('slider', { name: 'Seek playback' });
 }
 
 async function showYoutubeResults(page) {
@@ -330,7 +330,7 @@ async function testKeyboardSeek(page, label) {
   // Wait until the component has committed the new seek position before sending
   // PageUp; otherwise the keyboard handler can use the previous render's time.
   await page.waitForFunction(() => {
-    const control = document.querySelector('footer [role="slider"][aria-label="Seek playback"]');
+    const control = document.querySelector('[role="slider"][aria-label="Seek playback"]');
     return control && Number(control.getAttribute('aria-valuenow')) < 2;
   }, undefined, { timeout: 5000, polling: 50 });
   await slider.press('PageUp');
@@ -351,7 +351,7 @@ async function testOptionalPlaybackControls(page, label) {
       await slider.press('Home');
       await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t < 2, 8000, undefined, `${label} Home seek`);
       await page.waitForFunction(() => {
-        const control = document.querySelector('footer [role="slider"][aria-label="Seek playback"]');
+        const control = document.querySelector('[role="slider"][aria-label="Seek playback"]');
         return control && Number(control.getAttribute('aria-valuenow')) < 2;
       }, undefined, { timeout: 5000, polling: 50 });
       await slider.press('PageUp');

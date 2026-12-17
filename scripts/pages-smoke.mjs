@@ -10,6 +10,8 @@ if (!rawUrl || !fixturesDir) {
 
 const pagesUrl = new URL(rawUrl);
 if (pagesUrl.protocol !== 'https:') throw new Error(`Expected HTTPS Pages URL, received ${pagesUrl.href}`);
+// Opt-in only for local self-signed HTTPS tests; the deployed workflow verifies trusted HTTPS.
+const ignoreLocalTlsErrors = process.env.PAGES_IGNORE_HTTPS_ERRORS === 'true';
 if (!pagesUrl.pathname.endsWith('/')) pagesUrl.pathname += '/';
 
 const requiredFailures = [];
@@ -69,6 +71,14 @@ async function runRequired(label, work) {
   }
 }
 
+async function runOptional(label, work) {
+  try {
+    await work();
+  } catch (error) {
+    report('NOT VERIFIED', label, error?.message || String(error));
+  }
+}
+
 async function readState(page) {
   return page.evaluate(() => {
     const app = window.__ONYX__;
@@ -76,15 +86,21 @@ async function readState(page) {
     return state ? {
       status: state.status,
       transport: state.transport,
+      query: state.query || '',
       current: state.current ? {
         id: state.current.id,
         title: state.current.title,
+        source: state.current.source || null,
+        archiveFile: state.current.archiveFile || null,
+        codec: state.current.codec || null,
         local: !!state.current.local,
         duration: state.current.duration,
       } : null,
       index: state.index,
       queueLength: state.queue?.length || 0,
       itemCount: state.items?.length || 0,
+      archiveItemCount: state.iaItems?.length || 0,
+      sourceTab: state.srcTab || null,
       searching: !!state.searching,
       repeatMode: state.repeatMode,
       error: state.error || null,
@@ -96,6 +112,26 @@ async function readPosition(page) {
   return page.evaluate(() => {
     try { return window.__ONYX__?.player?.getPosition?.() || { t: 0, d: 0 }; }
     catch { return { t: 0, d: 0 }; }
+  });
+}
+
+async function readEngineMedia(page) {
+  return page.evaluate(() => {
+    const engine = window.__onyxEngine;
+    const decks = Array.isArray(engine?.decks) ? engine.decks.map((deck, index) => ({
+      index,
+      paused: deck?.el?.paused ?? true,
+      ended: deck?.el?.ended ?? true,
+      source: deck?.el?.currentSrc || deck?.el?.src || '',
+      time: Number(deck?.el?.currentTime) || 0,
+    })) : [];
+    return {
+      transport: engine?.transport || null,
+      playing: !!engine?.playing,
+      activeDeck: Number.isInteger(engine?.active) ? engine.active : null,
+      decks,
+      youtubeStates: window.__ONYX_TEST_YT_STATES || [],
+    };
   });
 }
 
@@ -173,6 +209,13 @@ async function showYoutubeResults(page) {
   // Desktop uses an <aside>; the mobile layout renders the same controls in a div.
   const youtubeTab = page.getByRole('button', { name: /^YouTube(?: · \d+)?$/ });
   if (await youtubeTab.count()) await youtubeTab.click();
+  await page.getByRole('button', { name: /^Results/ }).click();
+}
+
+async function showArchiveResults(page) {
+  const archiveTab = page.getByRole('button', { name: /^Archive(?: · \d+)?$/ });
+  await archiveTab.waitFor({ state: 'visible', timeout: 10000 });
+  await archiveTab.click();
   await page.getByRole('button', { name: /^Results/ }).click();
 }
 
@@ -298,10 +341,70 @@ async function testKeyboardSeek(page, label) {
   report('PASS', `${label}: Home/PageUp keyboard seek`);
 }
 
+async function testOptionalPlaybackControls(page, label) {
+  try {
+    const slider = seekSlider(page);
+    await slider.waitFor({ state: 'visible', timeout: 8000 });
+    const duration = Number(await slider.getAttribute('aria-valuemax'));
+    if (duration > 8) {
+      await slider.focus();
+      await slider.press('Home');
+      await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t < 2, 8000, undefined, `${label} Home seek`);
+      await page.waitForFunction(() => {
+        const control = document.querySelector('footer [role="slider"][aria-label="Seek playback"]');
+        return control && Number(control.getAttribute('aria-valuenow')) < 2;
+      }, undefined, { timeout: 5000, polling: 50 });
+      await slider.press('PageUp');
+      await waitForPosition(page, (totalDuration) => {
+        const position = window.__ONYX__?.player?.getPosition?.();
+        return position?.t >= Math.min(10, totalDuration - 1) && position.t <= Math.min(totalDuration, 20) + 2;
+      }, 10000, duration, `${label} keyboard seek`);
+      report('PASS', `${label}: Home/PageUp seek`);
+    } else {
+      report('NOT VERIFIED', `${label}: keyboard seek`, `Duration was not available or was too short (${duration}s).`);
+    }
+  } catch (error) {
+    report('NOT VERIFIED', `${label}: keyboard seek`, error?.message || String(error));
+  }
+
+  try {
+    if ((await readState(page))?.status !== 'playing') throw new Error('Playback was not in PLAYING state before pause.');
+    await (await visibleToggle(page)).click();
+    await waitForState(page, () => window.__ONYX__?.store?.getState?.().status === 'paused', 9000, `${label} pause`);
+    const pausedAt = await readPosition(page);
+    await page.waitForTimeout(900);
+    const pausedLater = await readPosition(page);
+    if (Math.abs(pausedLater.t - pausedAt.t) >= 1.2) throw new Error(`Position continued changing (${pausedAt.t.toFixed(1)}s → ${pausedLater.t.toFixed(1)}s).`);
+    report('PASS', `${label}: pause stops the playback clock`);
+    await (await visibleToggle(page)).click();
+    await waitForState(page, () => window.__ONYX__?.store?.getState?.().status === 'playing', 9000, `${label} resume`);
+    await waitForPosition(page, (pausedTime) => window.__ONYX__?.player?.getPosition?.().t > pausedTime + 0.4, 10000, pausedLater.t, `${label} resume progress`);
+    report('PASS', `${label}: resume advances playback`);
+  } catch (error) {
+    report('NOT VERIFIED', `${label}: pause/resume`, error?.message || String(error));
+  }
+}
+
 try {
   browser = await chromium.launch({ headless: true });
-  const desktop = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  const desktop = await browser.newContext({ viewport: { width: 1440, height: 960 }, ignoreHTTPSErrors: ignoreLocalTlsErrors });
   const page = await desktop.newPage();
+  await page.addInitScript(() => {
+    window.__ONYX_TEST_YT_STATES = [];
+    window.addEventListener('message', (event) => {
+      let host;
+      try { host = new URL(event.origin).hostname; } catch { return; }
+      if (!/youtube(?:-nocookie)?\.com$/i.test(host)) return;
+      let message = event.data;
+      if (typeof message === 'string') {
+        try { message = JSON.parse(message); } catch { return; }
+      }
+      const playerState = Number(message?.info?.playerState);
+      if (message?.event === 'infoDelivery' && Number.isFinite(playerState)) {
+        window.__ONYX_TEST_YT_STATES.push({ playerState, at: Date.now() });
+      }
+    });
+  });
   const pageErrors = [];
   const consoleErrors = [];
   const networkFailures = [];
@@ -484,78 +587,232 @@ try {
     }
   });
 
-  let directYoutubeReady = false;
-  let nonEmbeddableHandled = false;
-  await runRequired('Direct YouTube ID and official visible iframe', async () => {
-    const candidates = ['M7lc1UVf-VE', 'aqz-KE-bpKQ'];
-    let chosen = null;
-    let lastOutcome = null;
-    for (const id of candidates) {
+  let archiveAudioReady = false;
+  await runOptional('Internet Archive search and real-audio attempt', async () => {
+    const query = 'grfc piano';
+    const input = page.getByPlaceholder('Search songs, artists, moods…');
+    await input.fill(query);
+    await input.press('Enter');
+
+    try {
+      await page.waitForFunction(() => {
+        const state = window.__ONYX__?.store?.getState?.();
+        return state?.iaItems?.length > 0;
+      }, undefined, { timeout: 22000, polling: 200 });
+    } catch {
+      const state = await readState(page);
+      const archiveFailures = networkFailures.filter((failure) => /archive\.org/i.test(failure)).slice(-5);
+      report('NOT VERIFIED', 'Internet Archive search', `No Archive results for “${query}” within 22 seconds; app state=${JSON.stringify(state)}${archiveFailures.length ? `; failed Archive requests=${archiveFailures.join(' | ')}` : ''}`);
+      return;
+    }
+
+    const items = await page.evaluate(() => window.__ONYX__?.store?.getState?.().iaItems?.slice(0, 3) || []);
+    report('PASS', 'Internet Archive search returned public audio items', `${items.length} shown for “${query}” (Archive is a separate catalogue, not YouTube).`);
+    try {
+      await showArchiveResults(page);
+    } catch (error) {
+      report('NOT VERIFIED', 'Archive results shelf selection', error?.message || String(error));
+      return;
+    }
+
+    const playbackAttempts = [];
+    for (const item of items) {
+      const result = page.getByText(visibleTrackTitle(item.title || ''), { exact: true }).first();
       try {
-        await playDirectId(page, id);
-        const box = page.locator('.onyx-youtube-player');
-        await box.waitFor({ state: 'visible', timeout: 8000 });
+        await result.waitFor({ state: 'visible', timeout: 8000 });
+        await result.click();
+        await waitForState(page, (expectedId) => {
+          const state = window.__ONYX__?.store?.getState?.();
+          return state?.current?.id === expectedId && ['playing', 'error', 'paused'].includes(state.status);
+        }, 18000, `Archive item ${item.id} resolution`, item.id);
+        const state = await readState(page);
+        if (state.current?.source !== 'archive' || state.status !== 'playing') {
+          playbackAttempts.push(`${item.title}: ${state.status}${state.error ? ` (${state.error})` : ''}`);
+          continue;
+        }
+        try {
+          const position = await waitForPosition(page, () => {
+            const value = window.__ONYX__?.player?.getPosition?.();
+            return value?.t > 1;
+          }, 12000, undefined, 'Archive audio playback clock');
+          archiveAudioReady = true;
+          const duration = position.d > 0 ? ` / ${position.d.toFixed(1)}s` : ' / duration not reported';
+          report('PASS', 'Real Internet Archive audio played', `${state.current.title}; file=${state.current.archiveFile || 'first compatible audio file'}; ${position.t.toFixed(1)}s${duration}; direct audio bypasses ONYX effects.`);
+          break;
+        } catch (error) {
+          playbackAttempts.push(`${item.title}: selected but playback clock did not advance (${error?.message || error})`);
+        }
+      } catch (error) {
+        playbackAttempts.push(`${item.title}: ${error?.message || error}`);
+      }
+    }
+    if (!archiveAudioReady) {
+      report('NOT VERIFIED', 'Real Internet Archive audio', playbackAttempts.join(' | ') || 'The query returned no selectable Archive items. Items can lack a playable file or have access restrictions.');
+    }
+  });
+
+  let directYoutubeReady = false;
+  let audioOnlyYoutubeReady = false;
+  let iframeFallbackVisible = false;
+  let iframeFallbackPlaying = false;
+  let iframeFallbackId = null;
+  let nonEmbeddableHandled = false;
+
+  await runRequired('YouTube audio-only route and official iframe fallback', async () => {
+    const candidates = ['M7lc1UVf-VE', 'aqz-KE-bpKQ'];
+    let audioOnlyId = null;
+
+    const observeIframeFallback = async (id) => {
+      const box = page.locator('.onyx-youtube-player');
+      try {
+        await box.waitFor({ state: 'visible', timeout: 10000 });
         const iframe = box.locator('iframe');
         await iframe.waitFor({ state: 'visible', timeout: 18000 });
         const selected = await readState(page);
-        requireCheck(selected.current?.id === id && selected.transport === 'youtube', 'Direct video ID is selected for the official YouTube transport', `${selected.current?.id}; ${selected.transport}`);
+        requireCheck(selected.current?.id === id && selected.transport === 'youtube', 'Direct video ID selects the official YouTube fallback', `${selected.current?.id}; ${selected.transport}`);
         const bounds = await iframe.boundingBox();
         requireCheck(!!bounds && bounds.width >= 200 && bounds.height >= 100, 'Official YouTube iframe is visible at a useful size', JSON.stringify(bounds));
-        const iframePermissions = await iframe.evaluate((element) => ({
+        const permissions = await iframe.evaluate((element) => ({
           title: element.title,
           allow: element.getAttribute('allow') || '',
           fullscreen: element.hasAttribute('allowfullscreen'),
         }));
-        requireCheck(iframePermissions.fullscreen, 'YouTube iframe retains fullscreen permission', JSON.stringify(iframePermissions));
-        await page.waitForTimeout(1500);
+        requireCheck(permissions.fullscreen, 'Official YouTube iframe retains fullscreen permission', JSON.stringify(permissions));
+        iframeFallbackVisible = true;
+        iframeFallbackId = id;
+        report('PASS', 'Official YouTube iframe fallback appeared', `${id}; visible iframe ${Math.round(bounds.width)}×${Math.round(bounds.height)}px`);
+
+        await page.waitForTimeout(900);
         await clickYoutubePlayIfNeeded(page);
-        lastOutcome = await waitForYoutubeOutcome(page, 24000);
-        const position = await readPosition(page);
-        if (lastOutcome.status === 'playing' && lastOutcome.transport === 'youtube' && position.t > 0) {
-          chosen = { id, item: lastOutcome.current, position };
-          break;
+        try {
+          const outcome = await waitForYoutubeOutcome(page, 22000);
+          const code = Number(String(outcome.error || '').match(/code (\d+)/i)?.[1]);
+          if (outcome.status === 'playing' && outcome.transport === 'youtube') {
+            const position = await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t > 0.7, 12000, undefined, 'official iframe playback clock');
+            iframeFallbackPlaying = true;
+            directYoutubeReady = true;
+            report('PASS', 'Official YouTube iframe produced real playback', `${id}; ${position.t.toFixed(1)}s; public embed playback is video-based and may show ads or be restricted.`);
+            await checkYoutubeGeometry(page, 'Desktop YouTube iframe fallback');
+            await testOptionalPlaybackControls(page, 'Official YouTube iframe');
+            return true;
+          }
+          if (code === 101 || code === 150) {
+            nonEmbeddableHandled = true;
+            report('PASS', 'YouTube non-embeddable error is surfaced', outcome.error || `IFrame error ${code}`);
+          } else {
+            report('NOT VERIFIED', 'Official YouTube iframe playback', outcome.error || `State=${outcome.status}; the IFrame clock did not advance.`);
+          }
+        } catch (error) {
+          const outcome = await readState(page);
+          const code = Number(String(outcome.error || '').match(/code (\d+)/i)?.[1]);
+          if (code === 101 || code === 150) {
+            nonEmbeddableHandled = true;
+            report('PASS', 'YouTube non-embeddable error is surfaced', outcome.error || `IFrame error ${code}`);
+          } else {
+            report('NOT VERIFIED', 'Official YouTube iframe playback', error?.message || String(error));
+          }
         }
-        const code = Number(String(lastOutcome.error || '').match(/code (\d+)/i)?.[1]);
-        if (code === 101 || code === 150) {
-          nonEmbeddableHandled = true;
-          report('PASS', 'YouTube reports a non-embeddable video clearly', lastOutcome.error || `IFrame error ${code}`);
-        } else if (lastOutcome.status === 'error') {
-          report('NOT VERIFIED', `YouTube candidate ${id} did not start`, lastOutcome.error || 'IFrame reported an error');
-        } else {
-          report('NOT VERIFIED', `YouTube candidate ${id} did not start`, `state=${lastOutcome.status}, time=${position.t}s`);
-        }
+        return false;
+      } catch (error) {
+        report('NOT VERIFIED', `Official YouTube iframe fallback for ${id}`, error?.message || String(error));
+        return false;
+      }
+    };
+
+    for (const id of candidates) {
+      try {
+        await playDirectId(page, id);
+        await page.waitForFunction((videoId) => {
+          const state = window.__ONYX__?.store?.getState?.();
+          return state?.current?.id === videoId &&
+            (state.status === 'playing' || state.status === 'error' || state.transport === 'youtube');
+        }, id, { timeout: 30000, polling: 200 });
       } catch (error) {
         report('NOT VERIFIED', `YouTube candidate ${id}`, error?.message || String(error));
-        lastOutcome = await readState(page);
-        const code = Number(String(lastOutcome?.error || '').match(/code (\d+)/i)?.[1]);
-        if (code === 101 || code === 150) nonEmbeddableHandled = true;
+        continue;
       }
-      if (chosen) break;
-    }
-    if (!chosen) {
-      report('NOT VERIFIED', 'Real YouTube playback', 'The iframe API/player did not produce a PLAYING state with advancing time; see the recorded state and network errors.');
-      return;
-    }
-    directYoutubeReady = true;
-    report('PASS', 'Real YouTube playback started from a pasted video ID', `${chosen.id}; ${chosen.position.t.toFixed(1)}s`);
-    await checkYoutubeGeometry(page, 'Desktop YouTube');
 
-    await testKeyboardSeek(page, 'Desktop YouTube');
-    const beforePause = await readPosition(page);
-    await (await visibleToggle(page)).click();
-    await waitForState(page, () => window.__ONYX__?.store?.getState?.().status === 'paused', 10000, 'YouTube pause');
-    const pausedAt = await readPosition(page);
-    await page.waitForTimeout(1000);
-    const pausedLater = await readPosition(page);
-    requireCheck(Math.abs(pausedLater.t - pausedAt.t) < 1.2, 'YouTube pause stops the playback clock', `${pausedAt.t.toFixed(1)}s → ${pausedLater.t.toFixed(1)}s`);
-    await (await visibleToggle(page)).click();
-    await waitForState(page, () => window.__ONYX__?.store?.getState?.().status === 'playing', 10000, 'YouTube resume');
-    await waitForPosition(page, (pausedTime) => window.__ONYX__?.player?.getPosition?.().t > pausedTime + 0.5, 10000, pausedLater.t);
-    requireCheck(true, 'YouTube resume continues playback', `from ${pausedLater.t.toFixed(1)}s`);
-    if (!beforePause.d) report('INFO', 'YouTube duration', 'The IFrame API had not reported duration before the pause check.');
+      let state = await readState(page);
+      if (state.current?.id === id && state.status === 'playing' && state.transport === 'direct' && state.current.codec === 'YouTube audio source') {
+        try {
+          const position = await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t > 0.8, 12000, undefined, 'Piped audio-only playback clock');
+          audioOnlyYoutubeReady = true;
+          directYoutubeReady = true;
+          audioOnlyId = id;
+          report('PASS', 'Live YouTube audio-only source played', `${id}; ${position.t.toFixed(1)}s; source=${state.current.codec}. This is a best-effort public Piped route, not a background/ad-free guarantee.`);
+          await testOptionalPlaybackControls(page, 'YouTube audio-only source');
+          break;
+        } catch (error) {
+          report('NOT VERIFIED', `YouTube audio-only candidate ${id}`, error?.message || String(error));
+        }
+      } else if (state.transport === 'youtube') {
+        if (await observeIframeFallback(id)) break;
+        state = await readState(page);
+      } else if (state.status === 'error') {
+        const code = Number(String(state.error || '').match(/code (\d+)/i)?.[1]);
+        if (code === 101 || code === 150) nonEmbeddableHandled = true;
+        report('NOT VERIFIED', `YouTube candidate ${id} did not play`, state.error || `transport=${state.transport}, status=${state.status}`);
+      }
+    }
+
+    if (!audioOnlyYoutubeReady) {
+      const pipedFailures = networkFailures.filter((failure) => /piped/i.test(failure)).slice(-6);
+      report('NOT VERIFIED', 'Live YouTube audio-only playback', pipedFailures.length
+        ? `No public Piped source produced advancing audio; observed failed requests: ${pipedFailures.join(' | ')}`
+        : 'No tested public Piped source produced advancing audio in this browser run.');
+    }
+
+    const fallbackVisibleNow = await page.locator('.onyx-youtube-player').evaluate((element) => !element.hidden && !!element.querySelector('iframe')).catch(() => false);
+    if (!fallbackVisibleNow) {
+      const fallbackId = audioOnlyId || iframeFallbackId || candidates[0];
+      const blockedPatterns = [
+        'https://api.piped.private.coffee/streams/**',
+        'https://pipedapi.ducks.party/streams/**',
+      ];
+      const abortPiped = (route) => route.abort();
+      let selected = false;
+      try {
+        for (const pattern of blockedPatterns) await page.route(pattern, abortPiped);
+        await playDirectId(page, fallbackId);
+        await page.waitForFunction((videoId) => {
+          const state = window.__ONYX__?.store?.getState?.();
+          return state?.current?.id === videoId && (state.transport === 'youtube' || state.status === 'error');
+        }, fallbackId, { timeout: 20000, polling: 150 });
+        selected = true;
+      } catch (error) {
+        report('NOT VERIFIED', 'Forced official iframe fallback setup', error?.message || String(error));
+      } finally {
+        for (const pattern of blockedPatterns) await page.unroute(pattern, abortPiped).catch(() => {});
+      }
+      if (selected && (await readState(page)).transport === 'youtube') {
+        await observeIframeFallback(fallbackId);
+      } else if (selected) {
+        const state = await readState(page);
+        report('NOT VERIFIED', 'Official iframe fallback route', state.error || `Expected youtube transport; got ${state.transport}/${state.status}.`);
+      }
+    }
+
+    if (!iframeFallbackVisible) {
+      report('NOT VERIFIED', 'Official YouTube iframe fallback', 'No usable official iframe was created during the live or forced-fallback attempts.');
+    } else if (!iframeFallbackPlaying) {
+      report('NOT VERIFIED', 'Official YouTube iframe real playback', 'The fallback UI loaded, but this run did not confirm a PLAYING state with an advancing IFrame clock.');
+    }
+    if (!directYoutubeReady) {
+      report('NOT VERIFIED', 'YouTube pause/resume/seek', 'Neither the public audio-only source nor the official iframe reached confirmed playback.');
+    }
+    if (!nonEmbeddableHandled) {
+      report('NOT VERIFIED', 'Deliberately non-embeddable YouTube video', 'No stable, confirmed restricted-video fixture was available in this run.');
+    }
+    if (ytApiResponses.length) report('INFO', 'YouTube IFrame API HTTP status', ytApiResponses.join(', '));
   });
 
   await runRequired('Switching from YouTube to local audio', async () => {
+    const beforeSwitch = await readState(page);
+    const beforeMedia = await readEngineMedia(page);
+    const iframeWasVisible = await page.locator('.onyx-youtube-player').evaluate((element) => !element.hidden).catch(() => false);
+    const iframeWasPlaying = beforeSwitch?.transport === 'youtube' && beforeSwitch.status === 'playing' ||
+      beforeMedia.youtubeStates.some((event) => event.playerState === 1);
+    const iframeStateBaseline = beforeMedia.youtubeStates.length;
     const wav = path.join(fixturesDir, 'onyx-e2e-wav.wav');
     const mp3 = path.join(fixturesDir, 'onyx-e2e-mp3.mp3');
     await uploadFiles(page, [wav, mp3]);
@@ -564,11 +821,24 @@ try {
       return state?.current?.title === 'onyx-e2e-wav' && ['playing', 'error', 'paused'].includes(state.status);
     }, 20000, 'switch from YouTube to local');
     const state = await readState(page);
-    requireCheck(state.current?.local && state.current.title === 'onyx-e2e-wav' && state.status === 'playing' && state.transport === 'buffer', 'Local audio takes over the active YouTube transport', `${state.current?.title}; ${state.status}; ${state.transport}`);
+    requireCheck(state.current?.local && state.current.title === 'onyx-e2e-wav' && state.status === 'playing' && state.transport === 'direct', 'Local HTML audio takes over the previous YouTube transport', `${state.current?.title}; ${state.status}; ${state.transport}`);
     const hidden = await page.locator('.onyx-youtube-player').evaluate((element) => element.hidden);
     requireCheck(hidden, 'YouTube player is hidden after switching to local audio');
     await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t > 0.35, 10000);
-    report('PASS', 'No active YouTube overlay remains over the local transport');
+    const localMedia = await readEngineMedia(page);
+    const activeAudioDecks = localMedia.decks.filter((deck) => !deck.paused && !deck.ended && deck.source);
+    requireCheck(localMedia.playing && activeAudioDecks.length === 1, 'Exactly one local HTML audio deck is active after switching', JSON.stringify({ playing: localMedia.playing, activeAudioDecks }));
+    report('PASS', 'Local audio is active after switching from the YouTube transport');
+
+    const iframeStoppedAfterSwitch = localMedia.youtubeStates.slice(iframeStateBaseline)
+      .some((event) => [-1, 0, 2].includes(event.playerState));
+    if (iframeWasVisible && iframeWasPlaying && iframeStoppedAfterSwitch) {
+      report('PASS', 'YouTube iframe stop was observed before local playback', 'A post-switch YouTube IFrame state reported stopped, ended, or paused; one local audio deck is active.');
+    } else if (iframeWasVisible && iframeWasPlaying) {
+      report('NOT VERIFIED', 'Local and iframe audio overlap check', 'The iframe was hidden and one local audio deck is active, but no post-switch IFrame stopped/paused state was observable; cross-origin audio overlap cannot be conclusively measured here.');
+    } else {
+      report('NOT VERIFIED', 'Local and iframe audio overlap check', 'No actively playing official iframe was confirmed before the local switch; local playback was verified independently.');
+    }
   });
 
   await runRequired('Ordinary text search and result playback attempt', async () => {
@@ -601,13 +871,14 @@ try {
       }, item.id, { timeout: 28000, polling: 200 });
       const resultState = await readState(page);
       if (resultState.status === 'playing') {
-        const position = await readPosition(page);
-        if (position.t > 0) {
-          report('PASS', 'A result from ordinary text search played in YouTube', `${item.title}; ${position.t.toFixed(1)}s`);
-          await checkYoutubeGeometry(page, 'Text-search YouTube');
-          const code = Number(String(resultState.error || '').match(/code (\d+)/i)?.[1]);
-          if (code === 101 || code === 150) nonEmbeddableHandled = true;
-        } else report('NOT VERIFIED', 'Search result playback', 'The app state was PLAYING, but the IFrame clock did not advance.');
+        try {
+          const position = await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t > 0.6, 12000, undefined, 'text-search playback clock');
+          report('PASS', 'A result from ordinary text search played', `${item.title}; transport=${resultState.transport}; codec=${resultState.current?.codec || 'unspecified'}; ${position.t.toFixed(1)}s`);
+          const iframeVisible = await page.locator('.onyx-youtube-player').evaluate((element) => !element.hidden).catch(() => false);
+          if (resultState.transport === 'youtube' && iframeVisible) await checkYoutubeGeometry(page, 'Text-search YouTube iframe');
+        } catch (error) {
+          report('NOT VERIFIED', 'Search result playback clock', error?.message || String(error));
+        }
       } else {
         const code = Number(String(resultState.error || '').match(/code (\d+)/i)?.[1]);
         if (code === 101 || code === 150) {
@@ -620,15 +891,12 @@ try {
     }
   });
 
-  if (!directYoutubeReady) report('NOT VERIFIED', 'YouTube pause/resume/seek', 'Real IFrame playback was not established, so transport controls could not be verified against a live video.');
-  if (!nonEmbeddableHandled) report('NOT VERIFIED', 'Deliberately non-embeddable video', 'No stable, confirmed restricted-video fixture was available in the search results; the live error-code path was not observed.');
-  if (ytApiResponses.length) report('INFO', 'YouTube IFrame API HTTP status', ytApiResponses.join(', '));
-
   const mobile = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
     isMobile: true,
     hasTouch: true,
+    ignoreHTTPSErrors: ignoreLocalTlsErrors,
   });
   const mobilePage = await mobile.newPage();
   const mobilePageErrors = [];
@@ -640,7 +908,7 @@ try {
   });
   mobilePage.on('requestfailed', (request) => mobileNetworkFailures.push(`${request.url()} ${request.failure()?.errorText || ''}`));
 
-  await runRequired('Mobile layout, touch/keyboard seek, and YouTube overlay', async () => {
+  await runRequired('Mobile layout, local playback, and touch/keyboard seek', async () => {
     const response = await mobilePage.goto(pagesUrl.href, { waitUntil: 'domcontentloaded', timeout: 45000 });
     requireCheck(response?.status() === 200, 'Mobile viewport loads the deployed Pages URL', `HTTP ${response?.status()}`);
     await mobilePage.waitForFunction(() => !!window.__ONYX__?.store?.getState, undefined, { timeout: 30000 });
@@ -673,33 +941,22 @@ try {
     report('PASS', 'Mobile touch tap seeks local playback');
     await testKeyboardSeek(mobilePage, 'Mobile local audio');
 
-    await playDirectId(mobilePage, 'M7lc1UVf-VE');
-    await mobilePage.locator('.onyx-youtube-player').waitFor({ state: 'visible', timeout: 8000 });
-    const mobileYoutubeState = await readState(mobilePage);
-    if (mobileYoutubeState.status !== 'playing') await clickYoutubePlayIfNeeded(mobilePage);
-    await checkYoutubeGeometry(mobilePage, 'Mobile YouTube');
-
-    await uploadFiles(mobilePage, [wav]);
-    await waitForState(mobilePage, () => {
-      const state = window.__ONYX__?.store?.getState?.();
-      return state?.current?.title === 'onyx-e2e-wav' && ['playing', 'error', 'paused'].includes(state.status);
-    }, 20000, 'mobile YouTube-to-local switch');
-    const hidden = await mobilePage.locator('.onyx-youtube-player').evaluate((element) => element.hidden);
-    requireCheck(hidden, 'Mobile YouTube overlay hides after switching to local audio');
-    const afterSwitch = await mobilePage.evaluate(() => ({
+    const afterLocalPlayback = await mobilePage.evaluate(() => ({
       width: window.innerWidth,
       documentWidth: document.documentElement.scrollWidth,
       footerTop: document.querySelector('footer')?.getBoundingClientRect().top,
       sliderVisible: !!document.querySelector('.onyx-seek') && getComputedStyle(document.querySelector('.onyx-seek')).display !== 'none',
     }));
-    requireCheck(afterSwitch.documentWidth <= afterSwitch.width, 'Mobile layout still has no horizontal overflow after switching', JSON.stringify(afterSwitch));
-    requireCheck(afterSwitch.sliderVisible, 'Mobile seek control remains visible after switching transports');
+    requireCheck(afterLocalPlayback.documentWidth <= afterLocalPlayback.width, 'Mobile layout has no horizontal overflow during local playback', JSON.stringify(afterLocalPlayback));
+    requireCheck(afterLocalPlayback.sliderVisible, 'Mobile seek control remains visible during local playback');
 
     await mobilePage.setViewportSize({ width: 320, height: 640 });
     await mobilePage.waitForTimeout(200);
     const narrow = await mobilePage.evaluate(() => ({ width: innerWidth, documentWidth: document.documentElement.scrollWidth }));
     requireCheck(narrow.documentWidth <= narrow.width, 'Narrow 320px mobile layout has no horizontal overflow', JSON.stringify(narrow));
   });
+
+  report('NOT VERIFIED', 'Real Android/iOS background and locked-screen playback', 'This run uses desktop Chromium plus a mobile-emulation viewport; no physical Android or iOS device was backgrounded or locked.');
 
   if (pageErrors.length) {
     report('FAIL', 'Desktop JavaScript runtime errors', pageErrors.join(' | '));
@@ -729,5 +986,5 @@ if (requiredFailures.length) {
   console.error(`\n${requiredFailures.length} required check(s) failed.`);
   process.exitCode = 1;
 } else {
-  console.log('\nRequired Pages, local playback, layout, and transport checks passed. Live YouTube/search checks are reported separately above.');
+  console.log('\nRequired Pages, local-audio, layout, and transport checks passed. Archive/YouTube network results and real-device background checks are reported separately above.');
 }

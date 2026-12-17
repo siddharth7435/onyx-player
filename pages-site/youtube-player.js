@@ -63,15 +63,48 @@
         })
       }).catch(function(e){ pending=null; throw e });return pending
     }
+    function fetchAudioSource(id) {
+      // Public source availability changes often. Race two independent instances,
+      // cancel the loser and bound the wait before using the official player.
+      var hosts=['https://api.piped.private.coffee','https://pipedapi.ducks.party'];
+      return new Promise(function(resolve,reject){
+        var controllers=hosts.map(function(){return new AbortController()}), remaining=hosts.length, done=false;
+        var timer=setTimeout(function(){if(done)return;done=true;controllers.forEach(function(c){c.abort()});reject(new Error('Audio sources timed out'))},3000);
+        hosts.forEach(function(host,index){
+          fetch(host+'/streams/'+encodeURIComponent(id),{signal:controllers[index].signal}).then(function(r){if(!r.ok)throw new Error('Source unavailable');return r.json()}).then(function(info){
+            var streams=(info.audioStreams||[]).filter(function(x){try{return x.url&&new URL(x.url).protocol==='https:'}catch(_){return false}}).sort(function(a,b){return (b.bitrate||0)-(a.bitrate||0)});
+            if(!streams.length)throw new Error('No audio stream');
+            if(done)return;done=true;clearTimeout(timer);controllers.forEach(function(c,i){if(i!==index)c.abort()});resolve({info:info,streams:streams});
+          }).catch(function(){if(done)return;if(--remaining===0){done=true;clearTimeout(timer);reject(new Error('Audio sources unavailable'))}})
+        });
+      });
+    }
     store.setState({playTrack:async function(track,queue,index) {
       if(!track) return
-      if(track.local || track.source==='audius') { if(active) hidePlayer(); return originalTrack(track,queue,index) }
+      if(track.local || track.source==='audius' || track.source==='archive') { if(active) hidePlayer(); else ++generation; return originalTrack(track,queue,index) }
       var id=String(track.id || '')
       if(!/^[A-Za-z0-9_-]{11}$/.test(id)){store.getState().setError('Invalid YouTube video ID');return}
+      if(active) hidePlayer()
       var state=store.getState(), ticket=++generation
-      app.cancel(); engine.ensure(); engine.stopForSwitch(); active=true; videoId=id; box.hidden=false
+      app.cancel(); engine.ensure(); engine.stopForSwitch()
+      if(window.__onyxLocalUrl){URL.revokeObjectURL(window.__onyxLocalUrl);window.__onyxLocalUrl=null}
+      store.setState({status:'loading',transport:null,current:Object.assign({},track),queue:queue||state.queue,index:index==null?state.index:index,error:null})
+      // First try an audio-only third-party stream. Public instances are unreliable;
+      // when unavailable, show the official YouTube player instead of pretending it worked.
+      try {
+        var found=await fetchAudioSource(id), info=found.info, streams=found.streams
+        if(ticket!==generation)return
+        window.__onyxStarting=ticket
+        var playTimeout
+        try {
+          await Promise.race([engine.playStream(streams[0].url,{forceDirect:true}),new Promise(function(_,reject){playTimeout=setTimeout(function(){reject(new Error('Audio stream did not start'))},7000)})])
+        } finally {clearTimeout(playTimeout);if(window.__onyxStarting===ticket)window.__onyxStarting=null}
+        if(ticket!==generation)return
+        store.setState({status:'playing',transport:'direct',current:Object.assign({},track,{duration:info.duration||track.duration,codec:'YouTube audio source',abr:Math.round((streams[0].bitrate||0)/1000)})});return
+      } catch(_) { if(ticket!==generation)return }
+      engine.stopForSwitch();active=true;videoId=id;box.hidden=false
       link.href='https://www.youtube.com/watch?v='+encodeURIComponent(id)
-      store.setState({status:'loading',transport:'youtube',current:Object.assign({},track,{codec:'YouTube embed',abr:0}),queue:queue||state.queue,index:index==null?state.index:index,error:null})
+      store.setState({status:'loading',transport:'youtube',current:Object.assign({},track,{codec:'YouTube embed',abr:0})})
       try {
         var player=await getYT(); if(!active || ticket!==generation) return
         player.loadVideoById(id); player.setVolume(Math.round((store.getState().volume ?? .85)*100))

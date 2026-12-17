@@ -170,10 +170,10 @@ function seekSlider(page) {
 }
 
 async function showYoutubeResults(page) {
-  const sidebar = page.locator('aside');
-  const youtubeTab = sidebar.getByRole('button', { name: /^YouTube(?: · \d+)?$/ });
+  // Desktop uses an <aside>; the mobile layout renders the same controls in a div.
+  const youtubeTab = page.getByRole('button', { name: /^YouTube(?: · \d+)?$/ });
   if (await youtubeTab.count()) await youtubeTab.click();
-  await sidebar.getByRole('button', { name: /^Results/ }).click();
+  await page.getByRole('button', { name: /^Results/ }).click();
 }
 
 async function findAndClickResult(page, expectedId = null) {
@@ -188,7 +188,7 @@ async function findAndClickResult(page, expectedId = null) {
     return state.items.find((entry) => !id || entry.id === id) || null;
   }, expectedId);
   if (!item) throw new Error('Search returned no selectable YouTube track');
-  const result = page.locator('aside').getByText(visibleTrackTitle(item.title), { exact: true }).first();
+  const result = page.getByText(visibleTrackTitle(item.title), { exact: true }).first();
   await result.waitFor({ state: 'visible', timeout: 8000 });
   await result.click();
   return item;
@@ -284,6 +284,12 @@ async function testKeyboardSeek(page, label) {
   await slider.focus();
   await slider.press('Home');
   await waitForPosition(page, () => window.__ONYX__?.player?.getPosition?.().t < 2, 8000, undefined, `${label} Home seek to the beginning`);
+  // Wait until the component has committed the new seek position before sending
+  // PageUp; otherwise the keyboard handler can use the previous render's time.
+  await page.waitForFunction(() => {
+    const control = document.querySelector('footer [role="slider"][aria-label="Seek playback"]');
+    return control && Number(control.getAttribute('aria-valuenow')) < 2;
+  }, undefined, { timeout: 5000, polling: 50 });
   await slider.press('PageUp');
   await waitForPosition(page, (totalDuration) => {
     const position = window.__ONYX__?.player?.getPosition?.();
@@ -586,7 +592,7 @@ try {
     const item = await page.evaluate(() => window.__ONYX__.store.getState().items[0]);
     report('PASS', 'Ordinary text search returned a YouTube result', `${item.title} (${item.id})`);
     await showYoutubeResults(page);
-    const result = page.locator('aside').getByText(visibleTrackTitle(item.title), { exact: true }).first();
+    const result = page.getByText(visibleTrackTitle(item.title), { exact: true }).first();
     await result.click();
     try {
       await page.waitForFunction((id) => {

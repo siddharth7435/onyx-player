@@ -13,10 +13,43 @@ if (pagesUrl.protocol !== 'https:') throw new Error(`Expected HTTPS Pages URL, r
 if (!pagesUrl.pathname.endsWith('/')) pagesUrl.pathname += '/';
 
 const requiredFailures = [];
+const testResults = [];
 let browser;
 
+function workflowCommandEscape(value) {
+  return String(value).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+}
+
+function workflowPropertyEscape(value) {
+  return workflowCommandEscape(value).replaceAll(':', '%3A').replaceAll(',', '%2C');
+}
+
 function report(status, label, detail = '') {
+  const result = { status, label, detail };
+  testResults.push(result);
   console.log(`[${status}] ${label}${detail ? ` — ${detail}` : ''}`);
+  if (status === 'FAIL') {
+    console.log(`::error title=${workflowPropertyEscape(label)}::${workflowCommandEscape(detail || label)}`);
+  } else if (status === 'NOT VERIFIED') {
+    console.log(`::warning title=${workflowPropertyEscape(label)}::${workflowCommandEscape(detail || label)}`);
+  }
+}
+
+function writeWorkflowSummary() {
+  const counts = Object.fromEntries(['PASS', 'FAIL', 'NOT VERIFIED', 'SKIP'].map((status) => [
+    status,
+    testResults.filter((result) => result.status === status).length,
+  ]));
+  const unresolved = testResults.filter((result) => result.status === 'NOT VERIFIED').map((result) => result.label);
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const details = unresolved.length ? `; not verified: ${unresolved.join(', ')}` : '; not verified: none';
+    console.log(`::notice title=Pages browser check summary::PASS=${counts.PASS}, FAIL=${counts.FAIL}, NOT_VERIFIED=${counts['NOT VERIFIED']}, SKIP=${counts.SKIP}${details}`);
+  }
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  const cell = (value) => String(value || '').replaceAll('|', '\\|').replaceAll('\n', ' ');
+  const rows = testResults.map(({ status, label, detail }) => `| ${cell(status)} | ${cell(label)} | ${cell(detail)} |`).join('\n');
+  fs.appendFileSync(summaryPath, `## ONYX deployed Pages browser checks\n\n| Status | Check | Detail |\n|---|---|---|\n${rows}\n`);
 }
 
 function requireCheck(condition, label, detail = '') {
@@ -270,6 +303,8 @@ try {
     }
     requireCheck(response?.status() === 200, 'Pages HTTPS response is 200', lastError?.message || `HTTP ${response?.status()}`);
     await page.waitForFunction(() => !!window.__ONYX__?.store?.getState, undefined, { timeout: 30000 });
+    await page.locator('footer').waitFor({ state: 'visible', timeout: 15000 });
+    await page.getByPlaceholder('Search songs, artists, moods…').waitFor({ state: 'visible', timeout: 15000 });
     requireCheck((await page.title()).includes('ONYX'), 'ONYX app booted on the deployed site', await page.title());
     const paths = await page.evaluate(() => ({
       pathname: location.pathname,
@@ -651,6 +686,8 @@ try {
 } finally {
   await browser?.close();
 }
+
+writeWorkflowSummary();
 
 if (requiredFailures.length) {
   console.error(`\n${requiredFailures.length} required check(s) failed.`);

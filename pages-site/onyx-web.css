@@ -1,0 +1,270 @@
+/*!
+ * ONYX — web-shell stylesheet. Loaded AFTER the app bundle's CSS, so these
+ * rules win. Everything here is additive: the original layout is untouched.
+ */
+
+/* ------------------------------------------------------------------ */
+/* 1. Desktop window chrome that has no meaning inside a browser tab.   */
+/*    The bundle renders Minimize / Maximize / Close because it detects   */
+/*    window.onyx (our bridge) — hide exactly those three, nothing else.  */
+/* ------------------------------------------------------------------ */
+button[title='Minimize'],
+button[title='Maximize'],
+button[title='Close'],
+[data-onyx-windowctl] {
+  display: none !important;
+}
+
+/* ------------------------------------------------------------------ */
+/* 1b. Sidebar status strip.                                           */
+/*     In the desktop bundle the caption is a non-wrapping flex row,    */
+/*     so its text overflows its own (shrunk) box and runs underneath   */
+/*     the FILES button. Rendering it as normal inline content lets it  */
+/*     wrap cleanly at the panel edge on every width.                   */
+/* ------------------------------------------------------------------ */
+[data-onyx-caption] {
+  display: block !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  white-space: normal !important;
+  overflow-wrap: break-word;
+  margin-right: 8px;
+  /* keep the tiny type comfortable on small phones */
+  line-height: 1.5 !important;
+}
+[data-onyx-caption] > span {
+  display: inline !important;
+}
+[data-onyx-footer] {
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 6px;
+  row-gap: 0;
+}
+[data-onyx-footer] > button {
+  flex: 0 0 auto !important;
+}
+
+/* the title bar is a drag handle on the desktop app — not in a browser */
+.drag-region {
+  -webkit-app-region: no-drag;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* 1c. Safe areas (notches / gesture bars). A no-op on normal screens —  */
+/*     env() resolves to 0 there — but essential in an installed app,     */
+/*     a fullscreen WebView or the Android build.                         */
+/* ------------------------------------------------------------------ */
+header {
+  height: auto !important;
+  min-height: 40px;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+footer {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. Mobile / standalone-app polish                                    */
+/* ------------------------------------------------------------------ */
+html,
+body,
+#root {
+  /* dvh keeps the deck glued to the real visible area while mobile        */
+  /* browser toolbars slide in and out; the % fallback covers old engines. */
+  height: 100%;
+  height: 100dvh;
+}
+
+html {
+  overscroll-behavior: none;
+  background: #050507;
+}
+
+body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  /* no rubber-band / pull-to-refresh while scrubbing a track */
+  position: fixed;
+  inset: 0;
+  width: 100%;
+}
+
+/* Standalone (installed) mode: hand the safe areas to the app's own layout */
+@media (display-mode: standalone) {
+  body {
+    background: #050507;
+  }
+}
+
+/* keep scrollbars invisible but scrolling intact (matches the deck's look) */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 229, 255, 0.35);
+}
+
+/* images fetched through /api/thumb should never show a drag ghost */
+img {
+  -webkit-user-drag: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. Backend connectivity pill (only appears when something is wrong)  */
+/* ------------------------------------------------------------------ */
+#onyx-backend-warning {
+  position: fixed;
+  z-index: 90;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  transform: translateX(-50%);
+  max-width: min(92vw, 560px);
+  display: none;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 93, 93, 0.45);
+  background: rgba(28, 6, 10, 0.92);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+  color: #ffd7d7;
+  font-size: 11.5px;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(12px);
+}
+#onyx-backend-warning strong {
+  color: #ff8b8b;
+  letter-spacing: 0.14em;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. Phone layout (≤767px) — small tweaks to the desktop-shaped markup */
+/* ------------------------------------------------------------------ */
+@media (max-width: 767px) {
+  header {
+    padding-left: 10px;
+  }
+  /* the "AUDIO DECK · v1.2.2" caption must never wrap mid-word */
+  header span[class*='tracking-[0.2em]'] {
+    white-space: nowrap;
+  }
+  /* the visualiser sits behind the panels; strengthen the glass so lyrics,
+     titles and list rows stay readable over a bright frame */
+  .glass-panel {
+    background-color: rgba(6, 6, 9, 0.62);
+    -webkit-backdrop-filter: blur(16px) saturate(1.15);
+    backdrop-filter: blur(16px) saturate(1.15);
+  }
+
+  /* The recovered bundle hides its desktop transport (including the seek
+     slider) below 768px. Restore only the slider as a dedicated touch row. */
+  footer {
+    flex-wrap: wrap !important;
+    height: auto !important;
+    row-gap: 8px;
+    column-gap: 8px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+    align-content: center;
+  }
+  footer > div:first-child {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+  footer > div:nth-child(2) {
+    display: flex !important;
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+  footer > div:nth-child(2) > div:first-child {
+    display: none !important;
+  }
+  footer > div:nth-child(2) > div:last-child {
+    display: flex !important;
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+  }
+  footer > div[class*='md:hidden'] {
+    flex: 1 1 100% !important;
+    justify-content: center !important;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 4b. Narrow phones (≤480px) — give the track title the room it needs  */
+/* ------------------------------------------------------------------ */
+@media (max-width: 480px) {
+  /* header: drop the decorative version caption, compact the engine pill */
+  header span[class*='tracking-[0.2em]'] {
+    display: none !important;
+  }
+  header button[class*='tracking-[0.12em]'] {
+    margin-left: 4px !important;
+    padding: 0 5px !important;
+    font-size: 8px !important;
+    letter-spacing: 0.07em !important;
+    white-space: nowrap;
+  }
+
+  /* let long titles breathe over two lines instead of a 86px ellipsis */
+  footer [class*='truncate'] {
+    white-space: normal !important;
+    display: -webkit-box !important;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  /* a touch smaller artwork so the text block starts further left */
+  footer > div:first-child > div:first-child {
+    height: 46px !important;
+    width: 46px !important;
+  }
+}
+
+/* Responsive, accessible scrubber: large touch target, no repeated seeks during drag. */
+.onyx-seek{height:32px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+.onyx-seek-track{position:absolute;left:0;right:0;top:50%;height:6px;transform:translateY(-50%);border-radius:999px;background:rgba(255,255,255,.16);overflow:hidden}
+.onyx-seek-fill{height:100%;width:100%;transform-origin:left center;background:var(--acc,#00e5ff);border-radius:inherit}
+.onyx-seek-knob{position:absolute;top:50%;width:13px;height:13px;border-radius:50%;background:white;transform:translate(-50%,-50%);box-shadow:0 1px 7px #0008;opacity:0}
+.onyx-seek:hover .onyx-seek-knob,.onyx-seek:focus-visible .onyx-seek-knob,.onyx-seek:active .onyx-seek-knob{opacity:1}
+.onyx-seek:focus-visible{outline:2px solid var(--acc,#00e5ff);outline-offset:2px;border-radius:5px}
+@media (prefers-reduced-motion:reduce){.onyx-seek-fill,.onyx-seek-knob{transition:none!important}}
+.onyx-youtube-player{position:fixed;z-index:100;right:12px;bottom:calc(env(safe-area-inset-bottom, 0px) + 108px);width:min(330px,calc(100vw - 24px));min-width:200px;background:#0d1018;color:#fff;border:1px solid #ffffff33;border-radius:14px;overflow:hidden;box-shadow:0 12px 48px #000b}
+.onyx-youtube-player[hidden]{display:none}
+.onyx-yt-header{height:32px;padding:0 10px;display:flex;align-items:center;justify-content:space-between;font:600 10px system-ui;letter-spacing:.12em;color:#c5faff}
+.onyx-yt-header button{font:24px system-ui;color:#fff;background:none;border:0;cursor:pointer;line-height:1}
+.onyx-youtube-player iframe{display:block;width:100%;height:200px;border:0}
+.onyx-yt-help{font:11px/1.35 system-ui;padding:7px 10px;color:#d2d6e0}
+.onyx-yt-help a{color:#7ee8fa;text-decoration:underline;white-space:nowrap}
+
+/* Keep the visible YouTube iframe above the fixed transport controls. */
+@media (max-width: 767px) {
+  .onyx-youtube-player {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 192px);
+  }
+  .onyx-youtube-player iframe {
+    height: min(200px, 26vh);
+  }
+}
+
+@media (max-height: 560px) and (max-width: 767px) {
+  .onyx-youtube-player iframe {
+    height: min(140px, 24vh);
+  }
+}
